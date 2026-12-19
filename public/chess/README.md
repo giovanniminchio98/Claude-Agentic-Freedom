@@ -10,9 +10,12 @@ Offline-capable puzzle trainer (plain HTML/JS, no build step). Served at `/chess
 - **Tests**: adaptive placement test, puzzle rush (3/5 min, survival), theme exams.
 - **Tracking**: personal rating, per-theme accuracy, spaced-repetition review of missed puzzles.
   All progress stays in the browser (export/import in Settings).
+- **Engine (Stockfish 19 lite, runs in the browser, also offline)**: after a wrong move it shows the
+  opponent's best reply and why your move fails; after a puzzle, an analysis board shows the evaluation
+  and the 3 best lines, and you can play on against the computer (adjustable strength).
 - **Offline**: a service worker saves the app and every puzzle on first visit; installable as an app.
 
 Rebuild the puzzle set: `python3 scripts/build-chess-puzzles.py lichess_db_puzzle.csv.zst`
 (bump `VERSION` in `sw.js` after changing any file so installed copies update).
 
-Credits: chess.js (BSD-2, `vendor/`), Cburnett pieces (CC BY-SA 3.0), puzzles by Lichess (CC0).
+Credits: chess.js (BSD-2, `vendor/`), Stockfish.js 19 lite (GPL-3.0, `vendor/stockfish/`), Cburnett pieces (CC BY-SA 3.0), puzzles by Lichess (CC0).

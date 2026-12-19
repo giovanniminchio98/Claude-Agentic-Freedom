@@ -244,3 +244,10 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); }
 .pop-icon.meh { background: var(--half); }
 label.set .lbl { flex: 1; min-width: 0; }
 #update { z-index: 200; }
+.mv.ref { color: #e8a0a0; font-style: italic; }
+.an-box h3 { margin-top: 0; }
+.an-lines { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 4px; }
+.an-line { background: var(--card2); border-radius: 8px; padding: 6px 8px; font-size: .9rem; cursor: pointer; line-height: 1.35; }
+.an-line b { display: inline-block; min-width: 3.2em; } .an-line b.up { color: var(--accent); } .an-line b.down { color: var(--bad); }
+.an-opts { margin: 10px 0 14px; }
+.an-opts select { width: auto; }

@@ -4,6 +4,7 @@ import { THEMES, GROUPS, STUDY_PLAN, HABITS, goalOf } from './themes.js';
 import { explainLine, explainMove, NAME } from './explain.js';
 import * as S from './store.js';
 import { makeSounds, unlock as unlockAudio, audioStatus } from './sound.js';
+import { startEngine, analyse, stopEngine, scoreFor, verdict, engineAvailable } from './engine.js';
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -55,6 +56,19 @@ function kingInCheck(chess) {
   return null;
 }
 const fmtMs = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; };
+// engine line (UCI moves) -> "25. Qh6+ Kg8 26. Rxb8#"
+function pvSan(fen, pv, n = 6) {
+  const c = new Chess(fen);
+  const out = [];
+  for (const u of pv.slice(0, n)) {
+    const num = c.moveNumber(), w = c.turn() === 'w';
+    let mv;
+    try { mv = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { break; }
+    out.push(w ? `${num}. ${mv.san}` : out.length === 0 ? `${num}… ${mv.san}` : mv.san);
+  }
+  return out.join(' ');
+}
+
 function statusOf(id) {
   const a = S.get().attempts[id];
   if (!a) return 'new';
@@ -91,7 +105,7 @@ class Runner {
         <div class="panel"></div>
       </div>`;
     this.el = el;
-    this.board = new Board($('.board', el), { onMove: (f, t, p) => this.userMove(f, t, p) });
+    this.board = new Board($('.board', el), { onMove: (f, t, p) => (this.an ? this.anMove(f, t, p) : this.userMove(f, t, p)) });
     this.panel = $('.panel', el);
     this.side = $('.side', el);
     this.popEl = $('.pop', el);
@@ -99,6 +113,9 @@ class Runner {
     this.applySettings();
     this.tick = setInterval(() => this.updateClock(), 500);
     el.addEventListener('click', (e) => this.onClick(e));
+    el.addEventListener('change', (e) => {
+      if (e.target.id === 'an-elo') { S.get().settings.engineElo = +e.target.value; S.save(); if (this.an) this.an.elo = +e.target.value; }
+    });
   }
 
   applySettings() {
@@ -106,7 +123,7 @@ class Runner {
     $('.board-area', this.el).classList.toggle('flip', S.get().settings.boardSide === 'right');
   }
 
-  destroy() { clearInterval(this.tick); this.dead = true; }
+  destroy() { clearInterval(this.tick); this.dead = true; this.an = null; stopEngine(); }
 
   updateClock() {
     if (this.dead) return clearInterval(this.tick);
@@ -116,6 +133,9 @@ class Runner {
   async start(p, retry = false) {
     this.p = p; this.ply = 0; this.failed = false; this.hint = 0; this.done = false; this.recorded = retry; this.ratingDiff = 0;
     this.t0 = 0; this.token = Symbol(); this.played = []; this.lesson = null; this.busy = false;
+    this.an = null; this.wrongWait = null;
+    stopEngine();
+    if (!this.opts.quick && engineAvailable()) startEngine(); // warm up in the background
     const tok = this.token;
     this.chess = new Chess(p.fen);
     this.solver = this.chess.turn() === 'w' ? 'b' : 'w';
@@ -145,7 +165,7 @@ class Runner {
     const mv = this.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
     this.board.setPosition(this.chess.board(), { lastMove: [mv.from, mv.to], check: kingInCheck(this.chess), animate: { from: mv.from, to: mv.to } });
     (mv.captured ? SND.capture : SND.move)(who !== 'opp');
-    this.played.push({ label: color === 'w' ? `${num}. ${mv.san}` : `${num}… ${mv.san}`, who, i: who === 'bad' ? null : this.ply });
+    this.played.push({ label: color === 'w' ? `${num}. ${mv.san}` : `${num}… ${mv.san}`, who, i: who === 'bad' || who === 'ref' ? null : this.ply });
     this.renderMoves();
     return mv;
   }
@@ -179,13 +199,14 @@ class Runner {
       this.enable();
       this.setState('think2');
     } else {
-      // wrong move: show it, explain briefly, take it back
+      // wrong move: show it and explain why it fails (asking the engine for the refutation)
       const why = this.whyWrong(this.chess.fen(), uci);
-      this.playMove(uci, 'bad');
+      const wrongMv = this.playMove(uci, 'bad');
       setTimeout(SND.bad, 90);
       this.board.setMovable(null);
       this.busy = true;
       this.fail();
+      if (!this.opts.quick && engineAvailable()) return this.refuteWrong(tok, wrongMv, why);
       this.setState('wrong', why);
       await sleep(this.opts.quick ? 500 : 900);
       this.busy = false;
@@ -199,6 +220,170 @@ class Runner {
       this.enable();
       this.setState('retry', why);
     }
+  }
+
+  async refuteWrong(tok, wrongMv, why) {
+    this.wrongWait = { plies: 1, why, ref: null };
+    this.busy = false;
+    this.setState('wrong', `${why} Asking the engine for the refutation…`);
+    const fen = this.chess.fen();
+    let res = null;
+    try { res = await Promise.race([analyse(fen, { movetime: 1200 }), sleep(9000).then(() => null)]); } catch { res = null; }
+    if (tok !== this.token || !this.wrongWait || this.wrongWait.plies !== 1) return;
+    const line = res && res.lines && res.lines[0];
+    if (!line || !line.pv[0]) return this.setState('wrong', why);
+    const ref = line.pv[0];
+    const sc = scoreFor(line.score, this.chess.turn(), this.solver);
+    const ex = explainMove(fen, ref, true);
+    const opp = this.solver === 'w' ? 'Black' : 'White';
+    this.wrongWait.ref = ref;
+    this.board.setArrows([{ from: ref.slice(0, 2), to: ref.slice(2, 4), color: 'r' }]);
+    const head = sc.val >= 200
+      ? `${wrongMv.san} is not the best: ${opp} answers ${ex.san}. You would still be better (${sc.txt}), but the puzzle has a stronger move — find it.`
+      : `${wrongMv.san} is a mistake: ${opp} answers ${ex.san}! ${ex.text}`;
+    this.setState('wrong', `${head} Engine: ${sc.txt} — ${verdict(sc)}. Likely continuation: ${pvSan(fen, line.pv, 5)}.`);
+  }
+
+  tryAgain() {
+    const w = this.wrongWait;
+    if (!w) return;
+    this.wrongWait = null;
+    stopEngine();
+    for (let i = 0; i < w.plies; i++) this.chess.undo();
+    this.played = this.played.filter((m) => m.who !== 'ref');
+    this.board.setArrows([]);
+    this.board.setPosition(this.chess.board(), { check: kingInCheck(this.chess) });
+    this.enable();
+    this.setState('retry', w.why);
+  }
+
+  showRefutation() {
+    const w = this.wrongWait;
+    if (!w || !w.ref || w.plies !== 1) return;
+    this.playMove(w.ref, 'ref');
+    this.board.setArrows([]);
+    w.plies = 2;
+    this.setState('wrong', this.msg);
+  }
+
+  // ---------- analysis board (after the puzzle): try any move, see evaluation and best lines, play on vs the computer
+  enterAnalysis() {
+    if (!engineAvailable()) return;
+    this.hidePop();
+    const c = new Chess(this.p.fen);
+    const upto = this.lesson ? this.viewIdx : this.ply - 1;
+    for (let k = 0; k <= upto; k++) { const u = this.p.moves[k]; c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); }
+    this.an = { chess: c, startLen: c.history().length, auto: true, elo: S.get().settings.engineElo || 0, lines: [], tok: null };
+    this.anShow();
+    this.setState('analysis');
+    this.anThink();
+  }
+
+  exitAnalysis() {
+    this.an = null;
+    stopEngine();
+    this.board.setMovable(null);
+    this.setState(this.result && this.result.ok ? 'solved' : 'failed');
+    if (this.lesson) this.showStep(this.viewIdx);
+  }
+
+  anShow(animate) {
+    const c = this.an.chess;
+    this.clockEl.textContent = '';
+    const last = c.history({ verbose: true }).slice(-1)[0];
+    this.board.setPosition(c.board(), { lastMove: last ? [last.from, last.to] : null, check: kingInCheck(c), animate });
+    this.board.setArrows([]); this.board.setMarks({});
+    this.board.setMovable(c.isGameOver() ? null : c.turn(), dests(c));
+  }
+
+  async anMove(from, to, promo) {
+    const an = this.an, c = an.chess;
+    if (an.busy) return;
+    let mv;
+    try { mv = c.move({ from, to, promotion: promo || 'q' }); } catch { return; }
+    (mv.captured ? SND.capture : SND.move)(true);
+    this.anShow({ from: mv.from, to: mv.to });
+    if (an.auto && !c.isGameOver() && c.turn() !== this.solver) {
+      an.busy = true;
+      this.board.setMovable(null);
+      const tok = (an.tok = Symbol());
+      this.renderAn('Computer is thinking…');
+      const res = await analyse(c.fen(), { movetime: 700, elo: an.elo || undefined });
+      an.busy = false;
+      if (this.an !== an || tok !== an.tok || !res || !res.bestmove || res.bestmove === '(none)') { if (this.an === an) this.anShow(); return; }
+      const u = res.bestmove;
+      const m2 = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+      (m2.captured ? SND.capture : SND.move)(false);
+      this.anShow({ from: m2.from, to: m2.to });
+    }
+    this.anThink();
+  }
+
+  anUndo() {
+    const an = this.an, c = an.chess;
+    if (!an || an.busy) return;
+    let n = 1;
+    if (an.auto && c.turn() === this.solver && c.history().length - an.startLen >= 2) n = 2; // take back your move + the computer's reply
+    for (let i = 0; i < n && c.history().length > an.startLen; i++) c.undo();
+    this.anShow();
+    this.anThink();
+  }
+
+  anThink() {
+    const an = this.an, c = an.chess;
+    const tok = (an.tok = Symbol());
+    an.lines = []; an.final = false;
+    this.renderMoves();
+    if (c.isGameOver()) return this.renderAn();
+    this.renderAn();
+    let queued = false;
+    analyse(c.fen(), {
+      multipv: 3, movetime: 8000,
+      onInfo: (lines) => {
+        if (this.an !== an || tok !== an.tok) return;
+        an.lines = lines;
+        if (!queued) { queued = true; setTimeout(() => { queued = false; if (this.an === an && tok === an.tok) this.renderAn(); }, 250); }
+      },
+    }).then((res) => {
+      if (this.an !== an || tok !== an.tok || !res) return;
+      if (res.lines.length) an.lines = res.lines;
+      an.final = true;
+      this.renderAn();
+    });
+  }
+
+  renderAn(note = '') {
+    const an = this.an;
+    if (!an) return;
+    const c = an.chess;
+    const ss = $('.side-status', this.el);
+    const box = $('.an-box', this.el);
+    let evalTxt = '…', cls = '', verdictTxt = 'thinking';
+    if (c.isCheckmate()) { evalTxt = '#'; verdictTxt = c.turn() === this.solver ? 'you are mated' : 'checkmate!'; cls = c.turn() === this.solver ? 'bad' : 'good'; }
+    else if (c.isGameOver()) { evalTxt = '½'; verdictTxt = 'draw'; }
+    else if (an.lines[0]) {
+      const sc = scoreFor(an.lines[0].score, c.turn(), this.solver);
+      evalTxt = sc.txt; verdictTxt = verdict(sc).replace('the position is ', '').replace('you are ', '').replace('your opponent has', 'they have');
+      cls = sc.val >= 120 ? 'good' : sc.val <= -120 ? 'bad' : '';
+    }
+    ss.className = 'side-status ' + cls;
+    ss.innerHTML = `<div class="ss-icon">${esc(evalTxt)}</div><div class="ss-text">${esc(note || verdictTxt)}</div>`;
+    if (!box) return;
+    const depth = an.lines[0] ? an.lines[0].depth : 0;
+    const lines = an.lines.map((l, i) => {
+      const sc = scoreFor(l.score, c.turn(), this.solver);
+      return `<div class="an-line" data-line="${i}"><b class="${sc.val >= 120 ? 'up' : sc.val <= -120 ? 'down' : ''}">${esc(sc.txt)}</b> ${esc(pvSan(c.fen(), l.pv, 8))}</div>`;
+    }).join('');
+    const side = this.solver === 'w' ? 'White' : 'Black';
+    const elo = an.elo || 0;
+    box.innerHTML = `<h3>🔍 Analysis board</h3>
+      <p class="small muted">Move any piece to test an idea ("what if I play…?"). Scores are from your side (${side}): + good for you, − good for your opponent, M = forced mate.
+      ${an.auto ? 'The computer answers for your opponent.' : 'You move both sides.'}</p>
+      ${c.isGameOver() ? `<div class="msg ${cls}">${c.isCheckmate() ? 'Checkmate.' : 'Draw.'}</div>` : `<div class="an-lines">${lines || '<div class="muted small">Engine is thinking…</div>'}</div>
+      <div class="small muted">Stockfish 19 · depth ${depth}${an.final ? '' : ' · thinking…'} · tap a line to see its first move</div>`}
+      <div class="row gap wrap an-opts"><label class="small">Computer plays at <select id="an-elo">
+        ${[[0, 'full strength'], [2200, '2200'], [1800, '1800'], [1500, '1500'], [1320, '1320 (weakest)']].map(([v, t]) => `<option value="${v}" ${v === elo ? 'selected' : ''}>${t}</option>`).join('')}
+      </select></label><button class="btn small-btn" data-a="an-reset">↺ Back to puzzle position</button></div>`;
   }
 
   whyWrong(fen, uci) {
@@ -304,8 +489,14 @@ class Runner {
 
   renderMoves() {
     const el = $('.moves', this.el);
+    if (this.an) {
+      const h = this.an.chess.history({ verbose: true }).slice(this.an.startLen);
+      el.innerHTML = '<div class="mv opp">analysis</div>' + h.map((m) => `<div class="mv ${m.color === this.solver ? 'me' : 'opp'}">${esc(m.san)}</div>`).join('');
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
     el.innerHTML = this.played.map((m) => {
-      const mark = m.who === 'me' ? '<i class="ok">✓</i>' : m.who === 'bad' ? '<i class="bad">✗</i>' : '';
+      const mark = m.who === 'me' ? '<i class="ok">✓</i>' : m.who === 'bad' ? '<i class="bad">✗</i>' : m.who === 'ref' ? '<i class="bad">!</i>' : '';
       return `<div class="mv ${m.who}" ${m.i != null && this.lesson ? `data-step="${m.i}"` : ''}>${esc(m.label)}${mark}</div>`;
     }).join('');
     el.scrollTop = el.scrollHeight;
@@ -324,22 +515,33 @@ class Runner {
       hint: ['hint', '💡', 'Hint'],
       solved: ['good', '✓', this.hint ? 'Solved (hint)' : 'Solved!'],
       failed: ['bad', '✗', this.opts.quick ? 'Missed' : this.ply >= this.p.moves.length && this.hint < 2 ? 'Finished, 1+ mistake' : 'Not solved'],
+      analysis: ['', '…', 'Engine'],
     }[state];
     $('.side-status', this.el).className = 'side-status ' + st[0];
     $('.side-status', this.el).innerHTML = `<div class="ss-icon">${st[1]}</div><div class="ss-text">${esc(st[2])}</div>`;
     let b = '';
-    if (!this.done) {
+    if (this.an) {
+      b += `<button class="btn" data-a="an-best">💡 Best</button><button class="btn" data-a="an-undo">↶ Undo</button>
+        <button class="btn" data-a="an-auto">🤖 ${this.an.auto ? 'Vs PC' : 'Free'}</button><button class="btn ghost" data-a="an-exit">✕ Exit</button>`;
+    } else if (this.wrongWait) {
+      b += '<button class="btn primary" data-a="tryagain">↺ Try again</button>';
+      if (this.wrongWait.ref && this.wrongWait.plies === 1) b += '<button class="btn" data-a="showref">▶ Their reply</button>';
+      b += '<button class="btn ghost" data-a="solution">👁 Solution</button>';
+    } else if (!this.done) {
       if (!this.opts.quick) {
         b += `<button class="btn" data-a="hint">💡 ${this.hint === 0 ? 'Hint' : this.hint === 1 ? 'Show move' : 'Solution'}</button>`;
         if (this.hint === 0) b += '<button class="btn ghost" data-a="solution">👁 Solution</button>';
       }
     } else if (!this.opts.quick) {
       if (this.opts.next !== false) b += '<button class="btn primary" data-a="next">Next →</button>';
-      b += '<button class="btn" data-a="retry">↺ Retry</button><button class="btn ghost only-stacked" data-a="why">Why? ↓</button>';
+      b += '<button class="btn" data-a="retry">↺ Retry</button>';
+      if (engineAvailable()) b += '<button class="btn" data-a="analyze">🔍 Analyze</button>';
+      b += '<button class="btn ghost only-stacked" data-a="why">Why? ↓</button>';
     }
     $('.side-btns', this.el).innerHTML = b;
     this.renderMoves();
     this.renderPanel();
+    if (this.an) this.renderAn();
   }
 
   renderPanel() {
@@ -357,7 +559,7 @@ class Runner {
       failed: ['bad', o.quick ? '✗ Missed — the green arrow shows the right move.' : 'Not solved this time — the solution is explained below. Study it, then try the next one.'],
     };
     const [cls, txt] = msgs[state] || ['info', ''];
-    let h = `<div class="msg ${cls}">${esc(txt)}</div>`;
+    let h = this.an ? '<div class="an-box"></div>' : `<div class="msg ${cls}">${esc(txt)}</div>`;
     if (!this.done) {
       if (!o.quick) {
         h += `<details class="coach" ${S.get().games < 15 ? 'open' : ''}><summary>How to think (checklist)</summary>
@@ -380,14 +582,21 @@ class Runner {
       h += `<h3>Themes in this puzzle</h3><div class="chips">${p.themes.split(' ').filter((t) => THEMES[t]).map((t) => `<a class="chip" href="#/learn/${t}" data-lesson="${t}">${esc(THEMES[t].name)}</a>`).join('')}</div>`;
       const first = p.themes.split(' ').find((t) => THEMES[t] && THEMES[t].group && THEMES[t].group !== 'time' && THEMES[t].group !== 'phase');
       if (first) h += `<div class="lesson"><b>${esc(THEMES[first].name)}:</b> ${esc(THEMES[first].why)}</div>`;
-      h += `<div class="row gap wrap"><a class="btn ghost" href="https://lichess.org/training/${p.id}" target="_blank" rel="noopener">Open on Lichess ↗</a></div>`;
+      h += `<div class="row gap wrap">${engineAvailable() && !this.an ? '<button class="btn" data-a="analyze">🔍 Analyze / play on vs computer</button>' : ''}
+        <a class="btn ghost" href="https://lichess.org/training/${p.id}" target="_blank" rel="noopener">Open on Lichess ↗</a></div>`;
     }
     this.panel.innerHTML = h;
   }
 
   onClick(e) {
     const step = e.target.closest('[data-step]');
-    if (step && this.done && this.lesson) { this.hidePop(); return this.showStep(+step.dataset.step); }
+    if (step && this.done && this.lesson) { if (this.an) this.exitAnalysis(); this.hidePop(); return this.showStep(+step.dataset.step); }
+    const ln = e.target.closest('[data-line]');
+    if (ln && this.an) {
+      const l = this.an.lines[+ln.dataset.line];
+      if (l) this.board.setArrows(l.pv.slice(0, 2).map((u, i) => ({ from: u.slice(0, 2), to: u.slice(2, 4), color: i ? 'b' : 'g' })));
+      return;
+    }
     const les = e.target.closest('[data-lesson]');
     if (les) { e.preventDefault(); return openLesson(les.dataset.lesson); }
     if (e.target === this.popEl) return this.hidePop();
@@ -395,14 +604,27 @@ class Runner {
     if (!a) return;
     const act = a.dataset.a;
     if (act === 'hint') this.useHint();
-    if (act === 'solution') { this.hint = 2; this.useHint(); }
+    if (act === 'solution') { if (this.wrongWait) this.tryAgain(); this.hint = 2; this.useHint(); }
+    if (act === 'tryagain') this.tryAgain();
+    if (act === 'showref') this.showRefutation();
+    if (act === 'analyze') { this.enterAnalysis(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    if (this.an) {
+      if (act === 'an-exit') this.exitAnalysis();
+      if (act === 'an-undo') this.anUndo();
+      if (act === 'an-reset') this.enterAnalysis();
+      if (act === 'an-auto') { this.an.auto = !this.an.auto; this.setState('analysis'); }
+      if (act === 'an-best') {
+        const l = this.an.lines[0];
+        if (l) this.board.setArrows([{ from: l.pv[0].slice(0, 2), to: l.pv[0].slice(2, 4), color: 'g' }]);
+      }
+    }
     if (act === 'retry') this.start(this.p, true);
     if (act === 'why') { this.hidePop(); $('.why-title', this.el)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     if (act === 'next' && this.opts.onNext) { this.hidePop(); this.opts.onNext(); }
   }
 
   key(e) {
-    if (!this.done || !this.lesson) return;
+    if (!this.done || !this.lesson || this.an) return;
     if (e.key === 'ArrowLeft' && this.viewIdx > 0) this.showStep(this.viewIdx - 1);
     if (e.key === 'ArrowRight' && this.viewIdx < this.p.moves.length - 1) this.showStep(this.viewIdx + 1);
     if ((e.key === 'n' || e.key === 'Enter') && this.opts.onNext) { this.hidePop(); this.opts.onNext(); }
@@ -974,7 +1196,7 @@ function renderSettings(root) {
       <div class="row gap wrap"><button class="btn" id="exp">⬇ Export progress</button><label class="btn">⬆ Import<input type="file" id="imp" accept=".json" hidden></label><button class="btn danger" id="rst">Reset everything</button></div></div>
     <div class="card"><h3>Offline</h3><p id="off-status" class="small">Checking…</p>
       <p class="small muted">On a phone: open the menu of your browser and choose "Add to Home screen" / "Install app" to use it like an app, also without internet.</p></div>
-    <div class="card small muted">Puzzles: <a href="https://database.lichess.org/#puzzles" target="_blank" rel="noopener">Lichess puzzle database</a> (CC0). Pieces: Cburnett (CC BY-SA 3.0). Move logic: chess.js (BSD-2).</div>`;
+    <div class="card small muted">Puzzles: <a href="https://database.lichess.org/#puzzles" target="_blank" rel="noopener">Lichess puzzle database</a> (CC0). Pieces: Cburnett (CC BY-SA 3.0). Move logic: chess.js (BSD-2). Engine: <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">Stockfish 19 lite</a> (GPL-3.0).</div>`;
   const upd = () => {
     s.sound = q('#s-sound').checked; s.anim = q('#s-anim').checked; s.coords = q('#s-coords').checked; s.autoNext = q('#s-next').checked;
     s.boardTheme = q('#s-theme').value; s.dailyGoal = Math.max(5, +q('#s-goal').value || 20); s.boardSide = q('#s-side').value;
