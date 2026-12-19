@@ -466,11 +466,13 @@ class Runner {
 }
 
 // ---------------------------------------------------------------- modal (settings, lessons) — opens over the puzzle, so you never lose it
-function openModal(html, onClose) {
+function openModal(html, onClose, title = '') {
   closeModal();
   const m = document.createElement('div');
   m.className = 'modal';
-  m.innerHTML = `<div class="sheet"><button class="x" aria-label="Close">✕</button><div class="sheet-body">${html}</div></div>`;
+  const back = $('.play') ? 'Done — back to the puzzle' : 'Done';
+  m.innerHTML = `<div class="sheet"><div class="sheet-bar"><span class="t">${esc(title)}</span><button class="x" aria-label="Close">✕ Close</button></div>
+    <div class="sheet-body">${html}</div><button class="btn primary done x">${back}</button></div>`;
   document.body.appendChild(m);
   document.body.classList.add('noscroll');
   const close = () => { m.remove(); document.body.classList.remove('noscroll'); if (onClose) onClose(); };
@@ -479,7 +481,7 @@ function openModal(html, onClose) {
   return $('.sheet-body', m);
 }
 function closeModal() { const m = $('.modal'); if (m) m._close(); }
-function openLesson(k) { openModal(lessonHTML(k)); }
+function openLesson(k) { openModal(lessonHTML(k), null, 'Lesson'); }
 
 // ---------------------------------------------------------------- router
 let current = null; // active runner/cleanup
@@ -1003,19 +1005,20 @@ function viewStats() {
     <div class="card"><h3>Recent puzzles</h3><div class="chips">${h.slice(-40).reverse().map((x) => `<a class="chip ${x.s === 1 ? 'ok' : x.s > 0 ? 'half' : 'bad'}" href="#/p/${x.band}/${x.id}">${x.pr}</a>`).join('')}</div></div>`;
 }
 
-function openSettings() { renderSettings(openModal('')); }
+function openSettings() { renderSettings(openModal('', null, '⚙ Settings')); }
 
 function renderSettings(root) {
   const st = S.get(), s = st.settings;
   const q = (sel) => root.querySelector(sel);
   const inModal = root !== app;
-  root.innerHTML = `<div class="card"><h2>⚙ Settings</h2>
-    ${inModal ? '<p class="small muted">Changes apply right away — close this window to go back to your puzzle.</p>' : ''}
+  const last = localStorage.getItem(LAST_KEY);
+  root.innerHTML = `<div class="card">${inModal ? '<p class="small muted">Changes apply right away.</p>'
+      : `<div class="row between"><h2>⚙ Settings</h2><a class="btn primary" href="${last || '#/'}">✕ Close</a></div>`}
     <label class="set"><input type="checkbox" id="s-sound" ${s.sound ? 'checked' : ''}> Sounds <button class="btn small-btn" id="s-test" type="button">▶ test</button></label>
-    <label class="set">Board position (phone) <select id="s-side"><option value="left" ${s.boardSide !== 'right' ? 'selected' : ''}>board left, buttons right</option><option value="right" ${s.boardSide === 'right' ? 'selected' : ''}>board right, buttons left</option></select></label>
+    <label class="set">Board side <select id="s-side"><option value="left" ${s.boardSide !== 'right' ? 'selected' : ''}>Left</option><option value="right" ${s.boardSide === 'right' ? 'selected' : ''}>Right</option></select> <span class="small muted">(buttons on the other side)</span></label>
     <label class="set"><input type="checkbox" id="s-anim" ${s.anim ? 'checked' : ''}> Animate moves</label>
     <label class="set"><input type="checkbox" id="s-coords" ${s.coords ? 'checked' : ''}> Board coordinates</label>
-    <label class="set"><input type="checkbox" id="s-next" ${s.autoNext ? 'checked' : ''}> Go to next puzzle automatically after solving (theme sets)</label>
+    <label class="set"><input type="checkbox" id="s-next" ${s.autoNext ? 'checked' : ''}> <span class="lbl">Auto next puzzle after solving</span></label>
     <label class="set">Board colours <select id="s-theme">${['green', 'brown', 'blue', 'grey'].map((t) => `<option ${t === s.boardTheme ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <label class="set">Daily goal <input type="number" id="s-goal" min="5" max="200" value="${s.dailyGoal}"> puzzles</label>
     <label class="set">My rating <input type="number" id="s-rating" min="400" max="3000" value="${st.rating}"> <span class="small muted">(set it if you know it, e.g. from your Lichess puzzle rating)</span></label>
@@ -1065,7 +1068,11 @@ document.addEventListener('click', (e) => {
 });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch(() => {});
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || $('#update')) return;
     const b = document.createElement('button');

@@ -182,9 +182,15 @@ details.coach summary { cursor: pointer; font-weight: 600; }
 .rush-head { position: sticky; top: 52px; z-index: 5; }
 
 /* pop-up windows (settings, lessons): open over the puzzle so it is never lost */
-.modal { position: fixed; inset: 0; z-index: 100; background: #000b; display: flex; align-items: center; justify-content: center; padding: 10px; animation: fadein .15s; }
-.sheet { position: relative; background: var(--bg); border: 1px solid var(--line); border-radius: 16px; width: min(640px, 100%); max-height: calc(100dvh - 20px); overflow-y: auto; padding: 10px; padding-top: 40px; }
-.sheet .x { position: absolute; top: 6px; right: 8px; background: var(--card2); color: var(--text); border: 0; border-radius: 50%; width: 34px; height: 34px; font-size: 1rem; cursor: pointer; }
+.modal { position: fixed; inset: 0; z-index: 100; background: #000b; display: flex; align-items: center; justify-content: center; animation: fadein .15s;
+  padding: max(12px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+.sheet { position: relative; background: var(--bg); border: 1px solid var(--line); border-radius: 16px; width: min(640px, 100%);
+  max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 0 10px 10px; }
+.sheet-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: 0 -10px 8px; padding: 10px 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.sheet-bar .t { font-weight: 800; font-size: 1.05rem; }
+.sheet .x { background: var(--accent2); color: #fff; border: 0; border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 700; cursor: pointer; }
+.sheet .done { width: 100%; text-align: center; margin-top: 4px; }
 body.noscroll { overflow: hidden; }
 #resume, #update { position: fixed; z-index: 60; background: var(--accent2); color: #fff; font-weight: 700; border: 0; border-radius: 99px; padding: 11px 18px; box-shadow: 0 6px 20px #000a; font: inherit; font-weight: 700; cursor: pointer; }
 #resume { right: 14px; bottom: max(14px, env(safe-area-inset-bottom)); }
@@ -236,3 +242,4 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); }
 .pc.bR { background-image: url(../pieces/bR.svg); } .pc.bB { background-image: url(../pieces/bB.svg); }
 .pc.bN { background-image: url(../pieces/bN.svg); } .pc.bP { background-image: url(../pieces/bP.svg); }
 .pop-icon.meh { background: var(--half); }
+label.set .lbl { flex: 1; min-width: 0; }
