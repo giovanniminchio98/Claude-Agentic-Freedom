@@ -1,6 +1,6 @@
 // Offline support: everything (app + all puzzles) is saved on first visit.
 // Strategy: serve from cache instantly, refresh the cache in the background when online.
-const VERSION = 'cpt-v1';
+const VERSION = 'cpt-v2';
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const PIECES = ['w', 'b'].flatMap((c) => ['K', 'Q', 'R', 'B', 'N', 'P'].map((p) => `pieces/${c}${p}.svg`));
 const FILES = [
@@ -11,7 +11,7 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {

@@ -37,26 +37,62 @@ async function puzzlesOf(b, theme) {
 }
 
 // ---------------------------------------------------------------- sound
-let actx;
-function beep(freqs, dur = 0.08, type = 'sine', vol = 0.06) {
-  if (!S.get().settings.sound) return;
+// Synthesised with Web Audio (no files). iPhone/iPad only allow audio after a tap, so the
+// context is unlocked on the first touch; 'transient' lets short sounds play next to music.
+let actx = null;
+function audio() {
+  if (!actx) {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'transient'; } catch { /* old Safari */ }
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+function unlockAudio() {
   try {
-    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-    freqs.forEach((f, i) => {
-      const o = actx.createOscillator(), g = actx.createGain();
-      o.type = type; o.frequency.value = f;
-      const t = actx.currentTime + i * dur;
-      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur * 1.6);
-      o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur * 1.7);
-    });
+    const c = audio();
+    const s = c.createBufferSource();
+    s.buffer = c.createBuffer(1, 1, 22050);
+    s.connect(c.destination); s.start(0);
+    if (c.state === 'running') ['pointerdown', 'touchend', 'keydown'].forEach((ev) => window.removeEventListener(ev, unlockAudio));
   } catch { /* no audio */ }
 }
+['pointerdown', 'touchend', 'keydown'].forEach((ev) => window.addEventListener(ev, unlockAudio, { passive: true }));
+
+function tone(c, t, freq, dur, { type = 'sine', vol = 0.15, to = null } = {}) {
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+// short filtered noise burst + low thump = wooden "clack" of a piece on the board
+function clack(c, t, { pitch = 1, vol = 0.5 } = {}) {
+  const len = Math.floor(c.sampleRate * 0.05);
+  const buf = c.createBuffer(1, len, c.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4);
+  const src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+  src.buffer = buf; f.type = 'bandpass'; f.frequency.value = 1700 * pitch; f.Q.value = 1.2;
+  g.gain.value = vol;
+  src.connect(f).connect(g).connect(c.destination); src.start(t);
+  tone(c, t, 170 * pitch, 0.07, { vol: vol * 0.35, to: 90 * pitch });
+}
+function play(fn) {
+  if (!S.get().settings.sound) return;
+  try { const c = audio(); fn(c, c.currentTime + 0.01); } catch { /* no audio */ }
+}
 const SND = {
-  move: () => beep([420], 0.05, 'triangle', 0.08),
-  capture: () => beep([300, 220], 0.05, 'triangle', 0.09),
-  good: () => beep([660, 880], 0.07),
-  win: () => beep([523, 659, 784, 1047], 0.08),
-  bad: () => beep([220, 160], 0.1, 'sawtooth', 0.04),
+  move: (mine) => play((c, t) => clack(c, t, { pitch: mine ? 1 : 0.85 })),
+  capture: (mine) => play((c, t) => { clack(c, t, { pitch: mine ? 1.1 : 0.9, vol: 0.7 }); clack(c, t + 0.045, { pitch: 0.8, vol: 0.4 }); }),
+  // correct: bright rising "ding-ding"
+  good: () => play((c, t) => { tone(c, t, 880, 0.18, { vol: 0.12 }); tone(c, t + 0.09, 1318.5, 0.3, { vol: 0.12 }); }),
+  // wrong: low falling "bonk"
+  bad: () => play((c, t) => { tone(c, t, 220, 0.32, { type: 'square', vol: 0.06, to: 110 }); tone(c, t, 110, 0.32, { vol: 0.12, to: 70 }); }),
+  // puzzle solved: little fanfare
+  win: () => play((c, t) => [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(c, t + i * 0.09, f, i === 3 ? 0.5 : 0.2, { type: 'triangle', vol: 0.14 }))),
 };
 
 // ---------------------------------------------------------------- helpers
@@ -88,23 +124,41 @@ function applyBoardSettings(board) {
 }
 
 // ---------------------------------------------------------------- puzzle runner
-// Renders a board + coaching panel and plays one puzzle at a time.
+// Layout: [board | side column with moves ✓/✗ and buttons] then the coaching panel
+// (below on phones, to the right on tablets/computers).
 class Runner {
   constructor(el, opts = {}) {
     this.opts = { hideThemes: false, quick: false, rated: true, mode: 'train', theme: null, ...opts };
     el.innerHTML = `
       <div class="play">
-        <div class="board-col"><div class="board-wrap"><div class="board"></div></div>
-          <div class="board-bar"><span class="turn-dot"></span><span class="turn-text"></span><span class="grow"></span><span class="clock"></span></div>
+        <div class="board-col">
+          <div class="goal-bar"><span class="turn-dot"></span><span class="goal-text"></span><span class="grow"></span><span class="pr small muted"></span></div>
+          <div class="board-area">
+            <div class="board-wrap"><div class="board"></div><div class="pop hidden"></div></div>
+            <div class="side">
+              <div class="side-status"></div>
+              <div class="moves"></div>
+              <div class="clock small muted"></div>
+              <div class="side-btns"></div>
+            </div>
+          </div>
         </div>
         <div class="panel"></div>
       </div>`;
     this.el = el;
     this.board = new Board($('.board', el), { onMove: (f, t, p) => this.userMove(f, t, p) });
-    applyBoardSettings(this.board);
     this.panel = $('.panel', el);
+    this.side = $('.side', el);
+    this.popEl = $('.pop', el);
     this.clockEl = $('.clock', el);
+    this.applySettings();
     this.tick = setInterval(() => this.updateClock(), 500);
+    el.addEventListener('click', (e) => this.onClick(e));
+  }
+
+  applySettings() {
+    applyBoardSettings(this.board);
+    $('.board-area', this.el).classList.toggle('flip', S.get().settings.boardSide === 'right');
   }
 
   destroy() { clearInterval(this.tick); this.dead = true; }
@@ -116,7 +170,7 @@ class Runner {
 
   async start(p, retry = false) {
     this.p = p; this.ply = 0; this.failed = false; this.hint = 0; this.done = false; this.recorded = retry; this.ratingDiff = 0;
-    this.t0 = 0; this.token = Symbol();
+    this.t0 = 0; this.token = Symbol(); this.played = []; this.lesson = null; this.busy = false;
     const tok = this.token;
     this.chess = new Chess(p.fen);
     this.solver = this.chess.turn() === 'w' ? 'b' : 'w';
@@ -125,23 +179,29 @@ class Runner {
     this.board.setPosition(this.chess.board());
     this.board.setMovable(null);
     this.clockEl.textContent = '';
+    this.hidePop();
     const side = this.solver === 'w' ? 'White' : 'Black';
     $('.turn-dot', this.el).className = 'turn-dot ' + this.solver;
-    $('.turn-text', this.el).textContent = `You play ${side}`;
-    this.renderPanel('wait');
+    $('.goal-text', this.el).textContent = goalOf(p.themes, side);
+    $('.pr', this.el).textContent = this.opts.hideThemes ? '' : `★ ${p.rating}`;
+    this.setState('wait');
     await sleep(this.opts.quick ? 350 : 650);
     if (tok !== this.token || this.dead) return;
-    this.playMove(this.p.moves[0]);
+    this.playMove(this.p.moves[0], 'opp');
     this.ply = 1;
     this.t0 = Date.now();
     this.enable();
-    this.renderPanel('think');
+    this.setState('think');
   }
 
-  playMove(uci) {
+  // plays a UCI move on the board; who = 'opp' | 'me' | 'bad'
+  playMove(uci, who) {
+    const num = this.chess.moveNumber(), color = this.chess.turn();
     const mv = this.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
     this.board.setPosition(this.chess.board(), { lastMove: [mv.from, mv.to], check: kingInCheck(this.chess), animate: { from: mv.from, to: mv.to } });
-    (mv.captured ? SND.capture : SND.move)();
+    (mv.captured ? SND.capture : SND.move)(who !== 'opp');
+    this.played.push({ label: color === 'w' ? `${num}. ${mv.san}` : `${num}… ${mv.san}`, who, i: who === 'bad' ? null : this.ply });
+    this.renderMoves();
     return mv;
   }
 
@@ -158,45 +218,41 @@ class Runner {
     if (!promo && mv.promotion) uci += mv.promotion;
     const altMate = test.isCheckmate();
     if (uci === expected || altMate) {
-      this.playMove(uci);
-      this.board.setMarks({});
+      this.playMove(uci, 'me');
+      this.board.setMarks({}); this.board.setArrows([]);
       this.ply++;
       if (altMate || this.ply >= this.p.moves.length) return this.finish(true);
+      SND.good();
       this.board.setMovable(null);
       this.busy = true;
-      SND.good();
-      this.renderPanel('good');
-      await sleep(this.opts.quick ? 250 : 450);
+      this.setState('good');
+      await sleep(this.opts.quick ? 300 : 550);
       this.busy = false;
       if (tok !== this.token) return;
-      this.playMove(this.p.moves[this.ply]);
+      this.playMove(this.p.moves[this.ply], 'opp');
       this.ply++;
       this.enable();
+      this.setState('think2');
     } else {
       // wrong move: show it, explain briefly, take it back
-      SND.bad();
-      const fenBefore = this.chess.fen();
-      const why = this.whyWrong(fenBefore, uci);
-      this.playMove(uci);
+      const why = this.whyWrong(this.chess.fen(), uci);
+      this.playMove(uci, 'bad');
+      setTimeout(SND.bad, 90);
       this.board.setMovable(null);
       this.busy = true;
       this.fail();
-      this.renderPanel('wrong', why);
-      if (this.opts.quick) {
-        await sleep(500);
-        this.busy = false;
-        if (tok !== this.token) return;
-        this.chess.undo();
-        this.board.setPosition(this.chess.board(), { check: kingInCheck(this.chess) });
-        this.board.setArrows([{ from: expected.slice(0, 2), to: expected.slice(2, 4), color: 'g' }]);
-        return this.finish(false);
-      }
-      await sleep(900);
+      this.setState('wrong', why);
+      await sleep(this.opts.quick ? 500 : 900);
       this.busy = false;
       if (tok !== this.token) return;
       this.chess.undo();
-      this.board.setPosition(this.chess.board(), { lastMove: null, check: kingInCheck(this.chess) });
+      this.board.setPosition(this.chess.board(), { check: kingInCheck(this.chess) });
+      if (this.opts.quick) {
+        this.board.setArrows([{ from: expected.slice(0, 2), to: expected.slice(2, 4), color: 'g' }]);
+        return this.finish(false);
+      }
       this.enable();
+      this.setState('retry', why);
     }
   }
 
@@ -209,7 +265,8 @@ class Runner {
     const def = c.attackers(mv.to, me);
     if (att.length && !def.length && mv.piece !== 'k') return `Careful: your ${NAME[mv.piece]} on ${mv.to} could simply be captured.`;
     const exp = new Chess(fen);
-    const e = exp.move({ from: this.p.moves[this.ply].slice(0, 2), to: this.p.moves[this.ply].slice(2, 4), promotion: this.p.moves[this.ply][4] });
+    const u = this.p.moves[this.ply];
+    const e = exp.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
     if (exp.inCheck() && !c.inCheck()) return 'There is a stronger, more forcing move. Did you look at every check?';
     if (e.captured && !mv.captured) return 'There is a stronger move. Did you look at every capture?';
     return 'Not the best move. Ask: what does your opponent\'s last move allow? Look for checks, captures and threats.';
@@ -235,19 +292,30 @@ class Runner {
     this.board.setMovable(null);
     const s = this.failed ? 0 : this.hint >= 2 ? 0 : this.hint === 1 ? 0.5 : 1;
     if (ok && !this.failed) this.record(s);
-    if (ok) SND.win();
-    this.result = { ok: ok && !this.failed, s: this.failed ? 0 : s, ms: Date.now() - this.t0 };
-    if (this.opts.quick) {
-      this.renderPanel(ok && !this.failed ? 'solved' : 'failed');
-      if (this.opts.onDone) this.opts.onDone(this.result);
-      return;
+    const solved = ok && !this.failed;
+    if (solved) SND.win();
+    this.result = { ok: solved, s: this.failed ? 0 : s, ms: Date.now() - this.t0 };
+    if (!this.opts.quick) {
+      this.lesson = explainLine(this.p.fen, this.p.moves);
+      this.viewIdx = this.p.moves.length - 1;
     }
-    this.lesson = explainLine(this.p.fen, this.p.moves);
-    this.viewIdx = this.p.moves.length - 1;
-    this.renderPanel(ok && !this.failed ? 'solved' : 'failed');
-    this.showStep(this.viewIdx);
+    this.setState(solved ? 'solved' : 'failed');
+    if (this.lesson) this.showStep(this.viewIdx);
+    if (ok && !this.opts.quick) this.showPop(solved); // you reached the end yourself
     if (this.opts.onDone) this.opts.onDone(this.result);
   }
+
+  showPop(clean) {
+    const d = this.ratingDiff;
+    this.popEl.innerHTML = `<div class="pop-card">
+      <div class="pop-icon ${clean ? '' : 'meh'}">${clean ? '✓' : '!'}</div>
+      <div class="pop-title">${!clean ? 'Finished, with a mistake' : this.hint ? 'Solved with a hint' : 'Solved!'}</div>
+      <div class="pop-sub">${fmtMs(this.result.ms)}${d ? ` · rating ${S.get().rating} <b class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : ''}${d}</b>` : ''}</div>
+      ${this.opts.next !== false ? '<button class="btn primary block" data-a="next">Next puzzle →</button>' : ''}
+      <button class="btn block" data-a="why">See why it works</button></div>`;
+    this.popEl.classList.remove('hidden');
+  }
+  hidePop() { this.popEl.classList.add('hidden'); }
 
   // hint level 1: which piece, 2: which move, 3: full solution
   async useHint() {
@@ -257,18 +325,18 @@ class Runner {
     if (this.hint === 1) {
       const pc = this.chess.get(exp.slice(0, 2));
       this.board.setMarks({ [exp.slice(0, 2)]: 'hint' });
-      this.renderPanel('hint1', `Move your ${NAME[pc.type]} (highlighted). Where can it go to create a check, a capture or a big threat?`);
+      this.setState('hint', `Move your ${NAME[pc.type]} (highlighted). Where can it go to create a check, a capture or a big threat?`);
     } else if (this.hint === 2) {
       this.board.setArrows([{ from: exp.slice(0, 2), to: exp.slice(2, 4), color: 'g' }]);
       this.fail();
       const ex = explainMove(this.chess.fen(), exp, true);
-      this.renderPanel('hint2', `Play <b>${esc(ex.san)}</b>. ${esc(ex.text)}`);
+      this.setState('hint', `Play ${ex.san}. ${ex.text}`);
     } else {
       this.fail();
       this.busy = true;
-      this.board.setMovable(null);
+      this.board.setMovable(null); this.board.setMarks({}); this.board.setArrows([]);
       while (this.ply < this.p.moves.length && !this.dead) {
-        this.playMove(this.p.moves[this.ply]);
+        this.playMove(this.p.moves[this.ply], this.ply % 2 ? 'me' : 'opp');
         this.ply++;
         await sleep(650);
       }
@@ -278,46 +346,75 @@ class Runner {
   }
 
   showStep(i) {
+    if (!this.lesson) return;
     this.viewIdx = i;
     const c = new Chess(this.p.fen);
     let mv;
     for (let k = 0; k <= i; k++) { const u = this.p.moves[k]; mv = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); }
     this.board.setPosition(c.board(), { lastMove: [mv.from, mv.to], check: kingInCheck(c) });
-    const st = this.lesson.steps[i];
-    this.board.setArrows(st.arrows || []);
+    this.board.setArrows(this.lesson.steps[i].arrows || []);
     this.board.setMarks({});
-    this.panel.querySelectorAll('.step').forEach((d) => d.classList.toggle('cur', +d.dataset.i === i));
+    this.el.querySelectorAll('[data-step]').forEach((d) => d.classList.toggle('cur', +d.dataset.step === i));
   }
 
-  themeChips(themes) {
-    return themes.split(' ').filter((t) => THEMES[t]).map((t) => `<a class="chip" href="#/learn/${t}">${esc(THEMES[t].name)}</a>`).join('');
+  renderMoves() {
+    const el = $('.moves', this.el);
+    el.innerHTML = this.played.map((m) => {
+      const mark = m.who === 'me' ? '<i class="ok">✓</i>' : m.who === 'bad' ? '<i class="bad">✗</i>' : '';
+      return `<div class="mv ${m.who}" ${m.i != null && this.lesson ? `data-step="${m.i}"` : ''}>${esc(m.label)}${mark}</div>`;
+    }).join('');
+    el.scrollTop = el.scrollHeight;
   }
 
-  renderPanel(state, msg = '') {
-    const p = this.p, o = this.opts;
-    const sideName = this.solver === 'w' ? 'White' : 'Black';
-    const goal = goalOf(p.themes, sideName);
+  // updates the short status in the side column + the full panel
+  setState(state, msg = '') {
+    this.state = state; this.msg = msg;
+    const st = {
+      wait: ['', '…', 'Watch the opponent\'s move'],
+      think: ['', '?', 'Your move'],
+      think2: ['', '?', 'Your move again'],
+      good: ['good', '✓', 'Correct!'],
+      wrong: ['bad', '✗', 'Wrong move'],
+      retry: ['', '?', 'Your move — try again'],
+      hint: ['hint', '💡', 'Hint'],
+      solved: ['good', '✓', this.hint ? 'Solved (hint)' : 'Solved!'],
+      failed: ['bad', '✗', this.opts.quick ? 'Missed' : this.ply >= this.p.moves.length && this.hint < 2 ? 'Finished, 1+ mistake' : 'Not solved'],
+    }[state];
+    $('.side-status', this.el).className = 'side-status ' + st[0];
+    $('.side-status', this.el).innerHTML = `<div class="ss-icon">${st[1]}</div><div class="ss-text">${esc(st[2])}</div>`;
+    let b = '';
+    if (!this.done) {
+      if (!this.opts.quick) {
+        b += `<button class="btn" data-a="hint">💡 ${this.hint === 0 ? 'Hint' : this.hint === 1 ? 'Show move' : 'Solution'}</button>`;
+        if (this.hint === 0) b += '<button class="btn ghost" data-a="solution">👁 Solution</button>';
+      }
+    } else if (!this.opts.quick) {
+      if (this.opts.next !== false) b += '<button class="btn primary" data-a="next">Next →</button>';
+      b += '<button class="btn" data-a="retry">↺ Retry</button><button class="btn ghost only-stacked" data-a="why">Why? ↓</button>';
+    }
+    $('.side-btns', this.el).innerHTML = b;
+    this.renderMoves();
+    this.renderPanel();
+  }
+
+  renderPanel() {
+    const p = this.p, o = this.opts, state = this.state, msg = this.msg;
     const th = o.theme && THEMES[o.theme] && o.theme !== 'mix' ? THEMES[o.theme] : null;
-    let h = `<div class="pz-head"><div><div class="goal">${esc(goal)}</div>
-      <div class="muted small">Puzzle rating ${o.hideThemes && !this.done ? '?' : p.rating}${o.extraHead ? ' · ' + o.extraHead : ''}</div></div></div>`;
-
     const msgs = {
-      wait: ['info', 'Watch your opponent\'s move…'],
+      wait: ['info', 'Watch your opponent\'s move — it is a mistake you can punish.'],
       think: ['info', 'Your turn. Find the best move.'],
+      think2: ['info', 'Good — the opponent replied. Keep going: find the next move.'],
       good: ['good', '✓ Correct! Keep going…'],
       wrong: ['bad', '✗ ' + msg],
-      hint1: ['hint', '💡 ' + msg],
-      hint2: ['hint', '💡 ' + msg],
+      retry: ['bad', '✗ ' + msg + ' Try again.'],
+      hint: ['hint', '💡 ' + msg],
       solved: ['good', this.hint ? '✓ Solved with a hint.' : '✓ Solved! Well done.'],
-      failed: ['bad', o.quick ? '✗ Missed — the green arrow shows the right move.' : 'Solution shown below — study it, then try the next one.'],
+      failed: ['bad', o.quick ? '✗ Missed — the green arrow shows the right move.' : 'Not solved this time — the solution is explained below. Study it, then try the next one.'],
     };
     const [cls, txt] = msgs[state] || ['info', ''];
-    h += `<div class="msg ${cls}">${state === 'hint2' ? txt : esc(txt)}</div>`;
-
+    let h = `<div class="msg ${cls}">${esc(txt)}</div>`;
     if (!this.done) {
       if (!o.quick) {
-        h += `<div class="row gap"><button class="btn" data-a="hint">💡 ${this.hint === 0 ? 'Hint' : this.hint === 1 ? 'Show the move' : 'Show solution'}</button>
-          ${this.hint === 0 ? '<button class="btn ghost" data-a="solution">Show solution</button>' : ''}</div>`;
         h += `<details class="coach" ${S.get().games < 15 ? 'open' : ''}><summary>How to think (checklist)</summary>
           <ol class="cct"><li><b>Why</b> did the opponent play that? What does it attack, what did it stop defending?</li>
           <li><b>Checks</b> — list every check, even "crazy" ones.</li>
@@ -328,40 +425,61 @@ class Runner {
           h += `<details class="coach"><summary>What to look for: ${esc(th.name)}</summary><p>${esc(th.what)}</p><ul>${th.spot.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details>`;
         }
       }
-    } else if (!o.quick) {
+    } else if (this.lesson) {
       const diff = this.ratingDiff;
       if (diff) h += `<div class="rdiff ${diff > 0 ? 'up' : 'down'}">Your rating: ${S.get().rating} (${diff > 0 ? '+' : ''}${diff})</div>`;
-      h += `<h3>Why it works</h3><div class="steps">` + this.lesson.steps.map((st) =>
-        `<div class="step ${st.mine ? 'mine' : 'theirs'}" data-i="${st.i}"><div class="san">${esc(st.label)}</div><div class="why">${esc(st.text || '')}</div></div>`).join('') + '</div>';
+      h += `<h3 class="why-title">Why it works</h3><div class="steps">` + this.lesson.steps.map((st) =>
+        `<div class="step ${st.mine ? 'mine' : 'theirs'}" data-step="${st.i}"><div class="san">${esc(st.label)}</div><div class="why">${esc(st.text || '')}</div></div>`).join('') + '</div>';
       h += `<div class="summary">${esc(this.lesson.summary)}</div>`;
-      h += `<div class="muted small">Tap a move to see the position. ← → keys also work.</div>`;
-      h += `<h3>Themes in this puzzle</h3><div class="chips">${this.themeChips(p.themes)}</div>`;
+      h += '<div class="muted small">Tap a move to see that position on the board. ← → keys also work.</div>';
+      h += `<h3>Themes in this puzzle</h3><div class="chips">${p.themes.split(' ').filter((t) => THEMES[t]).map((t) => `<a class="chip" href="#/learn/${t}" data-lesson="${t}">${esc(THEMES[t].name)}</a>`).join('')}</div>`;
       const first = p.themes.split(' ').find((t) => THEMES[t] && THEMES[t].group && THEMES[t].group !== 'time' && THEMES[t].group !== 'phase');
       if (first) h += `<div class="lesson"><b>${esc(THEMES[first].name)}:</b> ${esc(THEMES[first].why)}</div>`;
-      h += `<div class="row gap wrap">${o.next !== false ? '<button class="btn primary" data-a="next">Next puzzle →</button>' : ''}
-        <button class="btn" data-a="retry">↺ Retry</button>
-        <a class="btn ghost" href="https://lichess.org/training/${p.id}" target="_blank" rel="noopener">Open on Lichess ↗</a></div>`;
+      h += `<div class="row gap wrap"><a class="btn ghost" href="https://lichess.org/training/${p.id}" target="_blank" rel="noopener">Open on Lichess ↗</a></div>`;
     }
     this.panel.innerHTML = h;
-    this.panel.onclick = (e) => {
-      const a = e.target.closest('[data-a]');
-      const step = e.target.closest('.step');
-      if (step && this.done && this.lesson) return this.showStep(+step.dataset.i);
-      if (!a) return;
-      if (a.dataset.a === 'hint') this.useHint();
-      if (a.dataset.a === 'solution') { this.hint = 2; this.useHint(); }
-      if (a.dataset.a === 'retry') this.start(this.p, true);
-      if (a.dataset.a === 'next' && this.opts.onNext) this.opts.onNext();
-    };
+  }
+
+  onClick(e) {
+    const step = e.target.closest('[data-step]');
+    if (step && this.done && this.lesson) { this.hidePop(); return this.showStep(+step.dataset.step); }
+    const les = e.target.closest('[data-lesson]');
+    if (les) { e.preventDefault(); return openLesson(les.dataset.lesson); }
+    if (e.target === this.popEl) return this.hidePop();
+    const a = e.target.closest('[data-a]');
+    if (!a) return;
+    const act = a.dataset.a;
+    if (act === 'hint') this.useHint();
+    if (act === 'solution') { this.hint = 2; this.useHint(); }
+    if (act === 'retry') this.start(this.p, true);
+    if (act === 'why') { this.hidePop(); $('.why-title', this.el)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    if (act === 'next' && this.opts.onNext) { this.hidePop(); this.opts.onNext(); }
   }
 
   key(e) {
     if (!this.done || !this.lesson) return;
     if (e.key === 'ArrowLeft' && this.viewIdx > 0) this.showStep(this.viewIdx - 1);
     if (e.key === 'ArrowRight' && this.viewIdx < this.p.moves.length - 1) this.showStep(this.viewIdx + 1);
-    if ((e.key === 'n' || e.key === 'Enter') && this.opts.onNext) this.opts.onNext();
+    if ((e.key === 'n' || e.key === 'Enter') && this.opts.onNext) { this.hidePop(); this.opts.onNext(); }
+    if (e.key === 'Escape') this.hidePop();
   }
 }
+
+// ---------------------------------------------------------------- modal (settings, lessons) — opens over the puzzle, so you never lose it
+function openModal(html, onClose) {
+  closeModal();
+  const m = document.createElement('div');
+  m.className = 'modal';
+  m.innerHTML = `<div class="sheet"><button class="x" aria-label="Close">✕</button><div class="sheet-body">${html}</div></div>`;
+  document.body.appendChild(m);
+  document.body.classList.add('noscroll');
+  const close = () => { m.remove(); document.body.classList.remove('noscroll'); if (onClose) onClose(); };
+  m._close = close;
+  m.addEventListener('click', (e) => { if (e.target === m || e.target.closest('.x') || e.target.closest('a[href^="#"]')) close(); });
+  return $('.sheet-body', m);
+}
+function closeModal() { const m = $('.modal'); if (m) m._close(); }
+function openLesson(k) { openModal(lessonHTML(k)); }
 
 // ---------------------------------------------------------------- router
 let current = null; // active runner/cleanup
@@ -373,10 +491,28 @@ function cleanup() {
 function nav(hash) { location.hash = hash; }
 window.addEventListener('hashchange', route);
 
+const PLAY_ROUTES = ['set', 'smart', 'review', 'p', 'placement', 'rush', 'exam'];
+const LAST_KEY = 'chesspuzzles.last';
+
+// a floating "back to your puzzle" button on every non-puzzle page
+function updateResume(r) {
+  let btn = $('#resume');
+  const last = localStorage.getItem(LAST_KEY);
+  if (!last || PLAY_ROUTES.includes(r)) { if (btn) btn.remove(); return; }
+  const [kind, b, theme, n] = last.replace('#/', '').split('/');
+  const label = kind === 'set' ? `Back to puzzle · ${b} ${themeName(theme)}${n != null ? ` #${+n + 1}` : ''}` : kind === 'smart' ? 'Back to smart training' : 'Back to review';
+  if (!btn) { btn = document.createElement('a'); btn.id = 'resume'; document.body.appendChild(btn); }
+  btn.href = last;
+  btn.textContent = '▶ ' + label;
+}
+
 async function route() {
   cleanup();
+  closeModal();
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const [r, a, b, c] = parts;
+  if (['set', 'smart', 'review'].includes(r)) localStorage.setItem(LAST_KEY, location.hash);
+  updateResume(r);
   document.querySelectorAll('.nav a').forEach((x) => x.classList.toggle('on', (x.getAttribute('href') || '').replace('#/', '') === (r || '')));
   window.scrollTo(0, 0);
   try {
@@ -393,7 +529,7 @@ async function route() {
     if (r === 'review') return await viewReview();
     if (r === 'learn') return a ? viewTheme(a) : viewLearn();
     if (r === 'stats') return viewStats();
-    if (r === 'settings') return viewSettings();
+    if (r === 'settings') return renderSettings(app);
     viewHome();
   } catch (err) {
     console.error(err);
@@ -502,6 +638,7 @@ async function viewSet(b, theme, n) {
     n = firstNew >= 0 ? firstNew : 0;
   }
   n = Math.max(0, Math.min(list.length - 1, n));
+  localStorage.setItem(LAST_KEY, `#/set/${b}/${theme}/${n}`);
   app.innerHTML = `<div class="set-head card slim"><div class="row between wrap gap">
       <div><a href="#/level/${b}" class="muted">← Level ${b}</a> · <b>${esc(themeName(theme))}</b> · puzzle ${n + 1}/${list.length}</div>
       <div class="dots">${list.map((p, i) => `<a href="#/set/${b}/${theme}/${i}" class="dot ${statusOf(p.id)} ${i === n ? 'cur' : ''}" title="${i + 1}"></a>`).join('')}</div>
@@ -567,16 +704,23 @@ async function smartPick() {
 async function viewSmart() {
   app.innerHTML = `<div class="card slim"><div class="row between"><div><b>Smart training</b> <span class="muted small">— adapts to your rating, more puzzles from your weak themes. The theme is hidden, like in a real game.</span></div><div class="small" id="sess"></div></div></div><div id="runner"></div>`;
   let n = 0, ok = 0;
+  const SMART_KEY = 'chesspuzzles.smart';
+  const go = async (resume) => {
+    let saved = resume ? JSON.parse(localStorage.getItem(SMART_KEY) || 'null') : null;
+    let p = saved && (await loadBand(saved.band)).byId[saved.id], theme = saved && saved.theme;
+    if (!p) ({ p, theme } = await smartPick());
+    localStorage.setItem(SMART_KEY, JSON.stringify({ band: p.band, id: p.id, theme }));
+    runner.opts.theme = theme;
+    runner.start(p);
+  };
   const runner = new Runner($('#runner'), {
     mode: 'smart', hideThemes: true,
-    onNext: async () => { const { p, theme } = await smartPick(); runner.opts.theme = theme; runner.start(p); },
-    onDone: (res) => { n++; if (res.ok) ok++; $('#sess').textContent = `This session: ${ok}/${n}`; },
+    onNext: () => go(false),
+    onDone: (res) => { n++; if (res.ok) ok++; $('#sess').textContent = `This session: ${ok}/${n}`; localStorage.removeItem(SMART_KEY); },
   });
   current = runner;
   document.onkeydown = (e) => runner.key(e);
-  const { p, theme } = await smartPick();
-  runner.opts.theme = theme;
-  runner.start(p);
+  go(true);
 }
 
 // ---------------------------------------------------------------- review (spaced repetition)
@@ -804,18 +948,22 @@ function viewLearn() {
 }
 
 function viewTheme(k) {
+  if (!THEMES[k]) return viewLearn();
+  app.innerHTML = `<div class="card"><a href="#/learn" class="muted">← Learn</a>${lessonHTML(k)}</div>`;
+}
+
+function lessonHTML(k) {
   const t = THEMES[k];
-  if (!t) return viewLearn();
   const myBand = bandOf(S.get().rating);
   const s = S.themeStats()[k];
   const bands = [myBand - 100, myBand, myBand + 100, myBand + 200].filter((b) => b >= 800 && b <= 2400);
-  app.innerHTML = `<div class="card"><a href="#/learn" class="muted">← Learn</a><h2>${esc(t.name)}</h2><p class="lead">${esc(t.short)}</p>
+  return `<h2>${esc(t.name)}</h2><p class="lead">${esc(t.short)}</p>
     <h3>What it is</h3><p>${esc(t.what)}</p>
     <h3>How to spot it</h3><ul>${t.spot.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
     <h3>Why it works</h3><p>${esc(t.why)}</p>
     ${s ? `<p class="muted">Your record: ${s.ok}/${s.n} solved (${Math.round((s.ok / s.n) * 100)}%), average ${fmtMs(s.ms / s.n)}.</p>` : ''}
     <h3>Practice</h3><div class="row gap wrap">${bands.map((b) => `<a class="btn ${b === myBand ? 'primary' : ''}" href="#/set/${b}/${k}">Level ${b}</a>`).join('')}
-    <a class="btn ghost" href="#/exam/${k}">Take the exam</a></div></div>`;
+    <a class="btn ghost" href="#/exam/${k}">Take the exam</a></div>`;
 }
 
 // ---------------------------------------------------------------- stats
@@ -855,10 +1003,16 @@ function viewStats() {
     <div class="card"><h3>Recent puzzles</h3><div class="chips">${h.slice(-40).reverse().map((x) => `<a class="chip ${x.s === 1 ? 'ok' : x.s > 0 ? 'half' : 'bad'}" href="#/p/${x.band}/${x.id}">${x.pr}</a>`).join('')}</div></div>`;
 }
 
-function viewSettings() {
+function openSettings() { renderSettings(openModal('')); }
+
+function renderSettings(root) {
   const st = S.get(), s = st.settings;
-  app.innerHTML = `<div class="card"><h2>⚙ Settings</h2>
-    <label class="set"><input type="checkbox" id="s-sound" ${s.sound ? 'checked' : ''}> Sounds</label>
+  const q = (sel) => root.querySelector(sel);
+  const inModal = root !== app;
+  root.innerHTML = `<div class="card"><h2>⚙ Settings</h2>
+    ${inModal ? '<p class="small muted">Changes apply right away — close this window to go back to your puzzle.</p>' : ''}
+    <label class="set"><input type="checkbox" id="s-sound" ${s.sound ? 'checked' : ''}> Sounds <button class="btn small-btn" id="s-test" type="button">▶ test</button></label>
+    <label class="set">Board position (phone) <select id="s-side"><option value="left" ${s.boardSide !== 'right' ? 'selected' : ''}>board left, buttons right</option><option value="right" ${s.boardSide === 'right' ? 'selected' : ''}>board right, buttons left</option></select></label>
     <label class="set"><input type="checkbox" id="s-anim" ${s.anim ? 'checked' : ''}> Animate moves</label>
     <label class="set"><input type="checkbox" id="s-coords" ${s.coords ? 'checked' : ''}> Board coordinates</label>
     <label class="set"><input type="checkbox" id="s-next" ${s.autoNext ? 'checked' : ''}> Go to next puzzle automatically after solving (theme sets)</label>
@@ -872,25 +1026,27 @@ function viewSettings() {
       <p class="small muted">On a phone: open the menu of your browser and choose "Add to Home screen" / "Install app" to use it like an app, also without internet.</p></div>
     <div class="card small muted">Puzzles: <a href="https://database.lichess.org/#puzzles" target="_blank" rel="noopener">Lichess puzzle database</a> (CC0). Pieces: Cburnett (CC BY-SA 3.0). Move logic: chess.js (BSD-2).</div>`;
   const upd = () => {
-    s.sound = $('#s-sound').checked; s.anim = $('#s-anim').checked; s.coords = $('#s-coords').checked; s.autoNext = $('#s-next').checked;
-    s.boardTheme = $('#s-theme').value; s.dailyGoal = Math.max(5, +$('#s-goal').value || 20);
-    const r = +$('#s-rating').value;
+    s.sound = q('#s-sound').checked; s.anim = q('#s-anim').checked; s.coords = q('#s-coords').checked; s.autoNext = q('#s-next').checked;
+    s.boardTheme = q('#s-theme').value; s.dailyGoal = Math.max(5, +q('#s-goal').value || 20); s.boardSide = q('#s-side').value;
+    const r = +q('#s-rating').value;
     if (r >= 400 && r <= 3000 && r !== st.rating) { st.rating = r; st.rd = Math.min(st.rd, 150); }
     document.documentElement.dataset.board = s.boardTheme;
     S.save();
+    if (current && current.applySettings) current.applySettings();
   };
-  app.querySelectorAll('input,select').forEach((i) => i.addEventListener('change', upd));
-  $('#exp').onclick = () => {
+  root.querySelectorAll('input,select').forEach((i) => i.addEventListener('change', upd));
+  q('#s-test').onclick = (e) => { e.preventDefault(); SND.move(true); setTimeout(SND.good, 350); setTimeout(SND.bad, 900); setTimeout(SND.win, 1500); };
+  q('#exp').onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([S.exportJSON()], { type: 'application/json' }));
     a.download = `chess-puzzles-progress-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
   };
-  $('#imp').onchange = async (e) => {
-    try { S.importJSON(await e.target.files[0].text()); alert('Progress imported.'); viewSettings(); } catch { alert('This file is not a valid progress export.'); }
+  q('#imp').onchange = async (e) => {
+    try { S.importJSON(await e.target.files[0].text()); alert('Progress imported.'); renderSettings(root); } catch { alert('This file is not a valid progress export.'); }
   };
-  $('#rst').onclick = () => { if (confirm('Delete all your progress, rating and history?')) { S.reset(); nav('#/'); } };
-  offlineStatus().then((t) => { const el = $('#off-status'); if (el) el.textContent = t; });
+  q('#rst').onclick = () => { if (confirm('Delete all your progress, rating and history?')) { S.reset(); localStorage.removeItem(LAST_KEY); closeModal(); location.hash = '#/'; route(); } };
+  offlineStatus().then((t) => { const el = q('#off-status'); if (el) el.textContent = t; });
 }
 
 async function offlineStatus() {
@@ -904,7 +1060,18 @@ async function offlineStatus() {
 
 // ---------------------------------------------------------------- boot
 document.documentElement.dataset.board = S.get().settings.boardTheme;
+document.addEventListener('click', (e) => {
+  if (e.target.closest('a[href="#/settings"]') && !e.target.closest('.modal')) { e.preventDefault(); openSettings(); }
+});
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || $('#update')) return;
+    const b = document.createElement('button');
+    b.id = 'update'; b.textContent = '✨ New version ready — tap to update';
+    b.onclick = () => location.reload();
+    document.body.appendChild(b);
+  });
 }
 route();
