@@ -3,7 +3,7 @@ import { Board } from './board.js';
 import { THEMES, GROUPS, STUDY_PLAN, HABITS, goalOf } from './themes.js';
 import { explainLine, explainMove, NAME } from './explain.js';
 import * as S from './store.js';
-import { makeSounds } from './sound.js';
+import { makeSounds, unlock as unlockAudio, audioStatus } from './sound.js';
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -960,6 +960,8 @@ function renderSettings(root) {
   root.innerHTML = `<div class="card">${inModal ? '<p class="small muted">Changes apply right away.</p>'
       : `<div class="row between"><h2>⚙ Settings</h2><a class="btn primary" href="${last || '#/'}">✕ Close</a></div>`}
     <label class="set"><input type="checkbox" id="s-sound" ${s.sound ? 'checked' : ''}> Sounds <button class="btn small-btn" id="s-test" type="button">▶ test</button></label>
+    <div class="small muted" id="s-audio"></div>
+    <div class="small muted">No sound on iPhone? Turn the volume up with the side buttons while the app is open (the media volume is separate from the ringer).</div>
     <label class="set">Board side <select id="s-side"><option value="left" ${s.boardSide !== 'right' ? 'selected' : ''}>Left</option><option value="right" ${s.boardSide === 'right' ? 'selected' : ''}>Right</option></select> <span class="small muted">(buttons on the other side)</span></label>
     <label class="set"><input type="checkbox" id="s-anim" ${s.anim ? 'checked' : ''}> Animate moves</label>
     <label class="set"><input type="checkbox" id="s-coords" ${s.coords ? 'checked' : ''}> Board coordinates</label>
@@ -983,7 +985,15 @@ function renderSettings(root) {
     if (current && current.applySettings) current.applySettings();
   };
   root.querySelectorAll('input,select').forEach((i) => i.addEventListener('change', upd));
-  q('#s-test').onclick = (e) => { e.preventDefault(); SND.move(true); setTimeout(SND.good, 350); setTimeout(SND.bad, 900); setTimeout(SND.win, 1500); };
+  const showAudio = () => { const el = q('#s-audio'); if (el) el.textContent = 'Sound status: ' + audioStatus(); };
+  q('#s-test').onclick = (e) => {
+    e.preventDefault();
+    if (!s.sound) { s.sound = true; q('#s-sound').checked = true; S.save(); }
+    unlockAudio();
+    SND.move(true); setTimeout(SND.good, 350); setTimeout(SND.bad, 900); setTimeout(SND.win, 1500);
+    setTimeout(showAudio, 600);
+  };
+  showAudio();
   q('#exp').onclick = () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([S.exportJSON()], { type: 'application/json' }));

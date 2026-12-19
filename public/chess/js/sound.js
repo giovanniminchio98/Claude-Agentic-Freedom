@@ -1,7 +1,9 @@
-// Sounds rendered once into small WAV files and played with <audio> elements.
-// Why not Web Audio: on iPhone/iPad Web Audio is silenced by the ring/silent switch,
-// while normal media (<audio>) still plays. iOS also needs one tap before any audio,
-// so every element is "unlocked" on the first touch.
+// Sounds are synthesised once (no files) and played with Web Audio.
+// iPhone/iPad rules handled here:
+//  1. audio only starts after a real tap (touchend/click, NOT pointerdown) -> unlock on those;
+//  2. the ring/silent switch mutes web sounds -> ask for the 'playback' audio session (iOS 17+),
+//     or on older iOS keep a silent looping <audio> playing, which has the same effect;
+//  3. iOS suspends audio when the app goes to the background -> resume when it comes back.
 const SR = 22050;
 
 function buffer(sec) { return new Float32Array(Math.ceil(sec * SR)); }
@@ -36,18 +38,16 @@ function clack(b, t0, { pitch = 1, vol = 1 } = {}) {
   tone(b, t0, 170 * pitch, 0.08, { vol: 0.35 * vol, to: 90 * pitch });
 }
 
-function wavURL(samples) {
-  let peak = 0;
-  for (const s of samples) peak = Math.max(peak, Math.abs(s));
-  const k = peak > 0.95 ? 0.95 / peak : 1;
-  const dv = new DataView(new ArrayBuffer(44 + samples.length * 2));
+function silentDataURI() {
+  const n = 4000, dv = new DataView(new ArrayBuffer(44 + n * 2));
   const str = (o, s) => [...s].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
-  str(0, 'RIFF'); dv.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVEfmt ');
+  str(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt ');
   dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
-  dv.setUint32(24, SR, true); dv.setUint32(28, SR * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
-  str(36, 'data'); dv.setUint32(40, samples.length * 2, true);
-  samples.forEach((s, i) => dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s * k)) * 32767, true));
-  return URL.createObjectURL(new Blob([dv], { type: 'audio/wav' }));
+  dv.setUint32(24, 8000, true); dv.setUint32(28, 16000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  str(36, 'data'); dv.setUint32(40, n * 2, true);
+  let bin = '';
+  new Uint8Array(dv.buffer).forEach((b) => (bin += String.fromCharCode(b)));
+  return 'data:audio/wav;base64,' + btoa(bin);
 }
 
 const RECIPES = {
@@ -59,35 +59,76 @@ const RECIPES = {
   bad: () => { const b = buffer(0.4); tone(b, 0, 220, 0.34, { type: 'square', vol: 0.12, to: 110 }); tone(b, 0, 110, 0.34, { vol: 0.4, to: 70 }); return b; },
   win: () => { const b = buffer(0.85); [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(b, i * 0.09, f, i === 3 ? 0.55 : 0.22, { type: 'triangle', vol: 0.35 })); return b; },
 };
-
-const POOL = 3; // a few copies so quick sounds can overlap
-const pools = {};
-const cursor = {};
+const DATA = {};
 for (const [k, make] of Object.entries(RECIPES)) {
-  const url = wavURL(make());
-  pools[k] = Array.from({ length: POOL }, () => { const a = new Audio(url); a.preload = 'auto'; a.setAttribute('playsinline', ''); return a; });
-  cursor[k] = 0;
+  const d = make();
+  let peak = 0;
+  for (const x of d) peak = Math.max(peak, Math.abs(x));
+  if (peak > 0) for (let i = 0; i < d.length; i++) d[i] *= 0.95 / peak;
+  DATA[k] = d;
 }
 
-let unlocked = false;
-function unlock() {
-  if (unlocked) return;
-  unlocked = true;
-  for (const list of Object.values(pools)) for (const a of list) {
-    a.muted = true;
-    const p = a.play();
-    const done = () => { a.pause(); a.currentTime = 0; a.muted = false; };
-    if (p && p.then) p.then(done, () => { a.muted = false; unlocked = false; }); else done();
+let ctx = null, silentEl = null;
+const bufs = {};
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function ensure() {
+  if (ctx) return ctx;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* older Safari */ }
+  ctx = new AC();
+  for (const [k, d] of Object.entries(DATA)) {
+    const b = ctx.createBuffer(1, d.length, SR);
+    b.getChannelData(0).set(d);
+    bufs[k] = b;
+  }
+  return ctx;
+}
+
+// must run inside a tap
+export function unlock() {
+  const c = ensure();
+  if (!c) return;
+  if (c.state !== 'running') c.resume().catch(() => {});
+  try {
+    const s = c.createBufferSource();
+    s.buffer = c.createBuffer(1, 1, SR);
+    s.connect(c.destination); s.start(0);
+  } catch { /* ignore */ }
+  if (isIOS && !navigator.audioSession && !silentEl) {
+    silentEl = new Audio(silentDataURI());
+    silentEl.loop = true;
+    silentEl.setAttribute('playsinline', '');
+    const p = silentEl.play();
+    if (p && p.catch) p.catch(() => { silentEl = null; });
   }
 }
-['touchend', 'pointerdown', 'keydown', 'click'].forEach((ev) => window.addEventListener(ev, unlock, { passive: true, capture: true }));
+['touchend', 'click', 'keydown'].forEach((ev) => window.addEventListener(ev, () => {
+  if (!ctx || ctx.state !== 'running' || (isIOS && !navigator.audioSession && !silentEl)) unlock();
+}, { capture: true, passive: true }));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+});
+
+export function audioStatus() {
+  if (!(window.AudioContext || window.webkitAudioContext)) return 'not supported by this browser';
+  if (!ctx) return 'waiting for your first tap';
+  return `${ctx.state}${navigator.audioSession ? ' · session ' + navigator.audioSession.type : silentEl ? ' · silent-switch bypass on' : ''}`;
+}
 
 export function makeSounds(enabled) {
   const play = (k) => {
     if (!enabled()) return;
-    const list = pools[k];
-    const a = list[cursor[k]++ % list.length];
-    try { a.pause(); a.currentTime = 0; a.muted = false; a.volume = 1; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch { /* ignore */ }
+    const c = ensure();
+    if (!c) return;
+    if (c.state !== 'running') c.resume().catch(() => {});
+    try {
+      const src = c.createBufferSource();
+      src.buffer = bufs[k];
+      src.connect(c.destination);
+      src.start();
+    } catch { /* ignore */ }
   };
   return {
     move: (mine) => play(mine ? 'move' : 'oppMove'),
