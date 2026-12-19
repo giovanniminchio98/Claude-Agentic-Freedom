@@ -5,6 +5,7 @@ import { explainLine, explainMove, NAME } from './explain.js';
 import * as S from './store.js';
 import { makeSounds, unlock as unlockAudio, audioStatus } from './sound.js';
 import { startEngine, analyse, stopEngine, scoreFor, verdict, engineAvailable } from './engine.js';
+import { viewCoachSetup, CoachGame } from './coach.js';
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -670,7 +671,7 @@ function openModal(html, onClose, title = '') {
   closeModal();
   const m = document.createElement('div');
   m.className = 'modal';
-  const back = $('.play') ? 'Done — back to the puzzle' : 'Done';
+  const back = $('.coach-game') ? 'Done — back to the game' : $('.play') ? 'Done — back to the puzzle' : 'Done';
   m.innerHTML = `<div class="sheet"><div class="sheet-bar"><span class="t">${esc(title)}</span><button class="x" aria-label="Close">✕ Close</button></div>
     <div class="sheet-body">${html}</div><button class="btn primary done x">${back}</button></div>`;
   document.body.appendChild(m);
@@ -731,6 +732,13 @@ async function route() {
     if (r === 'review') return await viewReview();
     if (r === 'learn') return a ? viewTheme(a) : viewLearn();
     if (r === 'stats') return viewStats();
+    if (r === 'coach') {
+      if (a !== 'play') return viewCoachSetup(app);
+      const game = new CoachGame(app, { SND, applyBoardSettings });
+      current = game;
+      document.onkeydown = (e) => game.key(e);
+      return;
+    }
     if (r === 'settings') return renderSettings(app);
     viewHome();
   } catch (err) {
@@ -763,8 +771,8 @@ async function viewHome() {
       <div class="row gap wrap"><a class="btn primary" href="#/placement">Take the placement test</a><a class="btn" href="#/learn">How to use this app</a></div></div>` : ''}
     <div class="grid2">
       <div class="card stat-card">
-        <div class="muted small">Your puzzle rating</div>
-        <div class="big">${ratingBadge()}</div>
+        <div class="row gap wrap rt-pair"><div><div class="muted small">🧩 Puzzle rating</div><div class="big">${ratingBadge()}</div></div>
+        <div><div class="muted small">♟ Game rating</div><div class="big g">${st.grating != null ? st.grating : '—'}</div></div></div>
         <div class="muted small">${st.rd > 110 ? 'Provisional — keeps adjusting as you solve' : levelName(myBand) + ' level'} · ${st.games} rated puzzles</div>
         <div class="progress"><div style="width:${Math.min(100, (today / goal) * 100)}%"></div></div>
         <div class="small">Today: <b>${today}</b> / ${goal} puzzles ${today >= goal ? '✅' : ''} · 🔥 ${S.streakDays()}-day streak</div>
@@ -772,6 +780,7 @@ async function viewHome() {
       <div class="card">
         <a class="btn primary block" href="#/smart">▶ Smart training <span class="small">— puzzles at your level, focused on your weak spots</span></a>
         <a class="btn block" href="#/levels">📚 Train by level & theme <span class="small">— 800 → 2400</span></a>
+        <a class="btn block" href="#/coach">🤖 Play a game with a coach <span class="small">— it stops you when you blunder</span></a>
         <a class="btn block" href="#/test">🎯 Test my skills <span class="small">— placement test, timed rush, exams</span></a>
         <a class="btn block" href="#/review">🔁 Review mistakes <span class="small">${due ? `— <b>${due}</b> due today` : '— nothing due'}</span></a>
       </div>
@@ -1174,13 +1183,25 @@ function viewStats() {
   const h = st.history;
   const rated = h.filter((x) => x.d !== undefined);
   const pts = rated.slice(-300).map((x) => x.r);
-  let chart = '<p class="muted">Solve some puzzles to see your rating chart.</p>';
-  if (pts.length > 1) {
+  const lineChart = (pts, empty, color = 'var(--accent)') => {
+    if (pts.length < 2) return `<p class="muted">${empty}</p>`;
     const min = Math.min(...pts) - 20, max = Math.max(...pts) + 20, W = 600, H = 180;
     const xy = pts.map((r, i) => `${(i / (pts.length - 1)) * W},${H - ((r - min) / (max - min)) * H}`).join(' ');
-    chart = `<svg class="chart" viewBox="0 0 ${W} ${H + 20}" preserveAspectRatio="none"><polyline points="${xy}" fill="none" stroke="var(--accent)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+    return `<svg class="chart" viewBox="0 0 ${W} ${H + 20}" preserveAspectRatio="none"><polyline points="${xy}" fill="none" stroke="${color}" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
       <text x="4" y="14" class="ct">${max}</text><text x="4" y="${H - 4}" class="ct">${min}</text></svg>`;
-  }
+  };
+  const chart = lineChart(pts, 'Solve some puzzles to see your rating chart.');
+  const cg = st.coachGames || [];
+  const gpts = cg.filter((x) => x.r != null && x.rated !== false).map((x) => x.r);
+  const won = cg.filter((x) => x.res === 'win').length, drawn = cg.filter((x) => x.res === 'draw').length;
+  const gAcc = cg.length ? Math.round(cg.reduce((a, x) => a + x.acc, 0) / cg.length) : 0;
+  const gBl = cg.length ? (cg.reduce((a, x) => a + x.n.blunder, 0) / cg.length).toFixed(1) : '0';
+  // one timeline with both: 🧩 puzzle / ♟ game, and how each changed its rating
+  const lvl = (e) => (e ? e : 'Max');
+  const act = [...h.slice(-40).map((x) => ({ t: x.t, kind: 'p', x })), ...cg.slice(-40).map((x) => ({ t: x.t, kind: 'g', x }))].sort((a, b) => b.t - a.t).slice(0, 40);
+  const actRows = act.map(({ kind, x }) => kind === 'p'
+    ? `<tr><td>🧩 Puzzle</td><td><a href="#/p/${x.band}/${x.id}">${x.pr}</a> · ${esc(themeName(x.theme))}</td><td class="${x.s === 1 ? 'up' : x.s > 0 ? '' : 'down'}">${x.s === 1 ? 'Solved' : x.s > 0 ? 'With hint' : 'Missed'}</td><td>${x.d ? `${x.r} <span class="${x.d > 0 ? 'up' : 'down'}">${x.d > 0 ? '+' : ''}${x.d}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
+    : `<tr><td>♟ Game</td><td>vs ${lvl(x.elo)} ${x.color === 'w' ? '♔' : '♚'} · ${x.acc}%</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'down' : ''}">${x.res === 'win' ? 'Won' : x.res === 'loss' ? 'Lost' : 'Draw'}</td><td>${x.r != null && x.rated !== false ? `${x.r} <span class="${x.d > 0 ? 'up' : x.d < 0 ? 'down' : 'muted'}">${x.d > 0 ? '+' : ''}${x.d || 0}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`).join('');
   const ts = S.themeStats();
   const rows = Object.entries(ts).filter(([k]) => THEMES[k] && THEMES[k].group).sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n);
   const byBand = {};
@@ -1189,11 +1210,22 @@ function viewStats() {
   const time = h.reduce((a, x) => a + (x.ms || 0), 0);
   app.innerHTML = `
     <div class="card"><h2>📈 Your progress</h2>
-      <div class="kpis"><div><div class="big">${st.rating}</div><div class="small muted">rating (±${Math.round(st.rd)})</div></div>
+      <p class="small muted">Two ratings, like on Lichess: 🧩 <b>puzzles</b> measure how well you spot tactics, ♟ <b>games</b> (vs the coach) measure how well you play. They move separately.</p>
+      <h3>🧩 Puzzles</h3>
+      <div class="kpis"><div><div class="big">${st.rating}</div><div class="small muted">puzzle rating (±${Math.round(st.rd)})</div></div>
       <div><div class="big">${h.length}</div><div class="small muted">puzzles</div></div>
       <div><div class="big">${h.length ? Math.round((solved / h.length) * 100) : 0}%</div><div class="small muted">solved clean</div></div>
       <div><div class="big">${Math.round(time / 60000)}</div><div class="small muted">minutes</div></div></div>
-      ${chart}</div>
+      ${chart}
+      <h3>♟ Games vs the coach</h3>
+      <div class="kpis"><div><div class="big">${st.grating != null ? st.grating : '—'}</div><div class="small muted">game rating${st.grating != null ? ` (±${Math.round(st.grd)})` : ''}</div></div>
+      <div><div class="big">${cg.length}</div><div class="small muted">games · ${won}W ${drawn}D ${cg.length - won - drawn}L</div></div>
+      <div><div class="big">${gAcc}%</div><div class="small muted">avg accuracy</div></div>
+      <div><div class="big">${gBl}</div><div class="small muted">blunders / game</div></div></div>
+      ${lineChart(gpts, 'Play a game with the coach to see your game rating chart.', '#5b84c4')}
+      <a class="btn" href="#/coach">🤖 Play a game</a></div>
+    <div class="card"><h3>History <span class="muted small">(🧩 puzzle / ♟ game — and how each changed that rating)</span></h3>
+      ${actRows ? `<div class="tbl-wrap"><table class="tbl">${actRows}</table></div>` : '<p class="muted">Nothing yet.</p>'}</div>
     <div class="card"><h3>By theme <span class="muted small">(weakest first)</span></h3>
       ${rows.length ? `<table class="tbl"><tr><th>Theme</th><th>Solved</th><th>Accuracy</th><th>Avg time</th><th></th></tr>${rows.map(([k, v]) =>
         `<tr><td><a href="#/learn/${k}">${esc(themeName(k))}</a></td><td>${v.ok}/${v.n}</td><td><div class="bar"><div style="width:${(v.ok / v.n) * 100}%"></div></div></td><td>${fmtMs(v.ms / v.n)}</td><td><a href="#/set/${bandOf(st.rating)}/${k}">train</a></td></tr>`).join('')}</table>`
@@ -1202,7 +1234,7 @@ function viewStats() {
       `<tr><td>${b}</td><td>${v.ok}/${v.n}</td><td>${Math.round((v.ok / v.n) * 100)}%</td><td>${fmtMs(v.ms / v.n)}</td></tr>`).join('')}</table>` : '<p class="muted">No data yet.</p>'}</div>
     <div class="card"><h3>Tests</h3>${st.tests.length ? st.tests.map((t) => `<div>${new Date(t.t).toLocaleDateString()} — placement <b>${t.rating}</b> (${t.ok}/${t.n})</div>`).join('') : '<p class="muted">No tests yet.</p>'}
       <p class="small">Rush best: 3 min ${st.rushBest['3'] || 0} · 5 min ${st.rushBest['5'] || 0} · survival ${st.rushBest.survival || 0}</p></div>
-    <div class="card"><h3>Recent puzzles</h3><div class="chips">${h.slice(-40).reverse().map((x) => `<a class="chip ${x.s === 1 ? 'ok' : x.s > 0 ? 'half' : 'bad'}" href="#/p/${x.band}/${x.id}">${x.pr}</a>`).join('')}</div></div>`;
+`;
 }
 
 function openSettings() { renderSettings(openModal('', null, '⚙ Settings')); }

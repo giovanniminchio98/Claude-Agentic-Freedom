@@ -11,6 +11,10 @@ const DEFAULT = () => ({
   settings: { sound: true, autoNext: false, coords: true, anim: true, boardTheme: 'green', dailyGoal: 20, boardSide: 'left', engineElo: 0 },
   tests: [],     // placement test results {t, rating, details}
   rushBest: {},  // mode -> score
+  // games vs the coach: a separate rating (puzzle skill and game skill are different things)
+  grating: null, // starts from your puzzle rating at the first game
+  grd: 250,
+  coachGames: [], // {t, elo, color, res, reason, acc, n, moves, r, d}
 });
 
 let state;
@@ -18,6 +22,7 @@ export function load() {
   try { state = { ...DEFAULT(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; }
   catch { state = DEFAULT(); }
   state.settings = { ...DEFAULT().settings, ...state.settings };
+  if (!Array.isArray(state.coachGames)) state.coachGames = [];
   return state;
 }
 export function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage full */ } }
@@ -26,19 +31,31 @@ export function reset() { state = DEFAULT(); save(); }
 export function exportJSON() { return JSON.stringify(state); }
 export function importJSON(txt) { const s = JSON.parse(txt); if (typeof s.rating !== 'number') throw new Error('bad file'); state = { ...DEFAULT(), ...s }; save(); }
 
-// Glicko-style update: score s in [0,1] vs a puzzle of rating pr (puzzle RD assumed small).
-export function rate(pr, s) {
+// Glicko-style update of rating r (uncertainty rd) after a result s in [0,1] vs an opponent rated `opp`.
+function glicko(r, rdIn, opp, s, cap) {
   const q = Math.log(10) / 400;
-  const rd = Math.max(state.rd, 50);
-  const E = 1 / (1 + Math.pow(10, (pr - state.rating) / 400));
+  const rd = Math.max(rdIn, 50);
+  const E = 1 / (1 + Math.pow(10, (opp - r) / 400));
   const d2 = 1 / (q * q * E * (1 - E));
   const newRd = Math.sqrt(1 / (1 / (rd * rd) + 1 / d2));
-  const delta = q * newRd * newRd * (s - E);
-  const capped = Math.max(-60, Math.min(60, delta));
-  state.rating = Math.round(Math.max(400, Math.min(3000, state.rating + capped)));
-  state.rd = Math.max(60, Math.min(350, newRd + 1)); // +1 keeps it from freezing
+  const delta = Math.max(-cap, Math.min(cap, q * newRd * newRd * (s - E)));
+  return { r: Math.round(Math.max(400, Math.min(3000, r + delta))), rd: Math.max(60, Math.min(350, newRd + 1)), d: Math.round(delta) };
+}
+
+// puzzle rating: score s vs a puzzle of rating pr (puzzle RD assumed small)
+export function rate(pr, s) {
+  const g = glicko(state.rating, state.rd, pr, s, 60);
+  state.rating = g.r; state.rd = g.rd; // +1 in glicko keeps rd from freezing
   state.games++;
-  return Math.round(capped);
+  return g.d;
+}
+
+// game rating: a finished game vs the computer at level `opp` (1 win, 0.5 draw, 0 loss)
+export function rateGame(opp, s) {
+  if (state.grating == null) state.grating = state.rating;
+  const g = glicko(state.grating, state.grd, opp, s, 80);
+  state.grating = g.r; state.grd = g.rd;
+  return g.d;
 }
 
 const DAY = 86400000;

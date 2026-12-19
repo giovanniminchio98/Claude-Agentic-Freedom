@@ -2,13 +2,13 @@
 // App files (html/js/css): network first, so a new version shows up on the next open;
 //   the saved copy is used when offline or when the network is too slow (3 s).
 // Puzzles, pieces, icons: saved copy first (they rarely change), refreshed in the background.
-const VERSION = 'cpt-v9';
+const VERSION = 'cpt-v10';
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const PIECES = ['w', 'b'].flatMap((c) => ['K', 'Q', 'R', 'B', 'N', 'P'].map((p) => `pieces/${c}${p}.svg`));
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
   'js/app.js', 'js/sound.js', 'js/board.js', 'js/explain.js', 'js/store.js', 'js/themes.js', 'vendor/chess.js',
-  'icons/icon-192.png', 'icons/icon-512.png', 'js/engine.js',
+  'icons/icon-192.png', 'icons/icon-512.png', 'js/engine.js', 'js/coach.js',
   'vendor/stockfish/stockfish-19-lite-single.js', 'vendor/stockfish/stockfish-19-lite-single.wasm',
   'data/index.json', ...BANDS.map((b) => `data/b${b}.json`), ...PIECES,
 ];
