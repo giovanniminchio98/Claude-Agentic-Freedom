@@ -243,3 +243,4 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); }
 .pc.bN { background-image: url(../pieces/bN.svg); } .pc.bP { background-image: url(../pieces/bP.svg); }
 .pop-icon.meh { background: var(--half); }
 label.set .lbl { flex: 1; min-width: 0; }
+#update { z-index: 200; }

@@ -1,11 +1,13 @@
 // Offline support: everything (app + all puzzles) is saved on first visit.
-// Strategy: serve from cache instantly, refresh the cache in the background when online.
-const VERSION = 'cpt-v3';
+// App files (html/js/css): network first, so a new version shows up on the next open;
+//   the saved copy is used when offline or when the network is too slow (3 s).
+// Puzzles, pieces, icons: saved copy first (they rarely change), refreshed in the background.
+const VERSION = 'cpt-v4';
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const PIECES = ['w', 'b'].flatMap((c) => ['K', 'Q', 'R', 'B', 'N', 'P'].map((p) => `pieces/${c}${p}.svg`));
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
-  'js/app.js', 'js/board.js', 'js/explain.js', 'js/store.js', 'js/themes.js', 'vendor/chess.js',
+  'js/app.js', 'js/sound.js', 'js/board.js', 'js/explain.js', 'js/store.js', 'js/themes.js', 'vendor/chess.js',
   'icons/icon-192.png', 'icons/icon-512.png',
   'data/index.json', ...BANDS.map((b) => `data/b${b}.json`), ...PIECES,
 ];
@@ -19,13 +21,25 @@ self.addEventListener('activate', (e) => {
     .then(() => self.clients.claim()));
 });
 
+self.addEventListener('message', (e) => { if (e.data === 'version' && e.source) e.source.postMessage({ version: VERSION }); });
+
+const isAppFile = (url) => url.pathname.endsWith('/') || /\.(html|js|css|webmanifest)$/.test(url.pathname);
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(caches.open(VERSION).then(async (cache) => {
     const hit = await cache.match(req, { ignoreSearch: true });
-    const net = fetch(req).then((res) => { if (res.ok) cache.put(req, res.clone()); return res; }).catch(() => null);
+    const net = fetch(req, { cache: 'no-cache' }).then((res) => { if (res.ok) cache.put(req, res.clone()); return res; }).catch(() => null);
+    if (isAppFile(url)) {
+      const timeout = new Promise((r) => setTimeout(() => r(null), 3000));
+      const res = await Promise.race([net, hit ? timeout : net]);
+      if (res) return res;
+      if (hit) return hit;
+      return (await net) || (req.mode === 'navigate' ? cache.match('index.html') : Response.error());
+    }
     if (hit) { e.waitUntil(net); return hit; }
-    return (await net) || (req.mode === 'navigate' ? cache.match('index.html') : Response.error());
+    return (await net) || Response.error();
   }));
 });

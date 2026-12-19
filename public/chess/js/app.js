@@ -3,6 +3,7 @@ import { Board } from './board.js';
 import { THEMES, GROUPS, STUDY_PLAN, HABITS, goalOf } from './themes.js';
 import { explainLine, explainMove, NAME } from './explain.js';
 import * as S from './store.js';
+import { makeSounds } from './sound.js';
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -36,64 +37,8 @@ async function puzzlesOf(b, theme) {
   return (d.byTheme[theme] || []).map((i) => d.list[i]);
 }
 
-// ---------------------------------------------------------------- sound
-// Synthesised with Web Audio (no files). iPhone/iPad only allow audio after a tap, so the
-// context is unlocked on the first touch; 'transient' lets short sounds play next to music.
-let actx = null;
-function audio() {
-  if (!actx) {
-    try { if (navigator.audioSession) navigator.audioSession.type = 'transient'; } catch { /* old Safari */ }
-    actx = new (window.AudioContext || window.webkitAudioContext)();
-  }
-  if (actx.state === 'suspended') actx.resume();
-  return actx;
-}
-function unlockAudio() {
-  try {
-    const c = audio();
-    const s = c.createBufferSource();
-    s.buffer = c.createBuffer(1, 1, 22050);
-    s.connect(c.destination); s.start(0);
-    if (c.state === 'running') ['pointerdown', 'touchend', 'keydown'].forEach((ev) => window.removeEventListener(ev, unlockAudio));
-  } catch { /* no audio */ }
-}
-['pointerdown', 'touchend', 'keydown'].forEach((ev) => window.addEventListener(ev, unlockAudio, { passive: true }));
-
-function tone(c, t, freq, dur, { type = 'sine', vol = 0.15, to = null } = {}) {
-  const o = c.createOscillator(), g = c.createGain();
-  o.type = type; o.frequency.setValueAtTime(freq, t);
-  if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + 0.02);
-}
-// short filtered noise burst + low thump = wooden "clack" of a piece on the board
-function clack(c, t, { pitch = 1, vol = 0.5 } = {}) {
-  const len = Math.floor(c.sampleRate * 0.05);
-  const buf = c.createBuffer(1, len, c.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4);
-  const src = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
-  src.buffer = buf; f.type = 'bandpass'; f.frequency.value = 1700 * pitch; f.Q.value = 1.2;
-  g.gain.value = vol;
-  src.connect(f).connect(g).connect(c.destination); src.start(t);
-  tone(c, t, 170 * pitch, 0.07, { vol: vol * 0.35, to: 90 * pitch });
-}
-function play(fn) {
-  if (!S.get().settings.sound) return;
-  try { const c = audio(); fn(c, c.currentTime + 0.01); } catch { /* no audio */ }
-}
-const SND = {
-  move: (mine) => play((c, t) => clack(c, t, { pitch: mine ? 1 : 0.85 })),
-  capture: (mine) => play((c, t) => { clack(c, t, { pitch: mine ? 1.1 : 0.9, vol: 0.7 }); clack(c, t + 0.045, { pitch: 0.8, vol: 0.4 }); }),
-  // correct: bright rising "ding-ding"
-  good: () => play((c, t) => { tone(c, t, 880, 0.18, { vol: 0.12 }); tone(c, t + 0.09, 1318.5, 0.3, { vol: 0.12 }); }),
-  // wrong: low falling "bonk"
-  bad: () => play((c, t) => { tone(c, t, 220, 0.32, { type: 'square', vol: 0.06, to: 110 }); tone(c, t, 110, 0.32, { vol: 0.12, to: 70 }); }),
-  // puzzle solved: little fanfare
-  win: () => play((c, t) => [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(c, t + i * 0.09, f, i === 3 ? 0.5 : 0.2, { type: 'triangle', vol: 0.14 }))),
-};
+// ---------------------------------------------------------------- sound (see sound.js)
+const SND = makeSounds(() => S.get().settings.sound);
 
 // ---------------------------------------------------------------- helpers
 function dests(chess) {
@@ -1058,7 +1003,12 @@ async function offlineStatus() {
   const keys = await caches.keys();
   let n = 0;
   for (const k of keys) n += (await (await caches.open(k)).keys()).length;
-  return `✅ Ready offline: ${n} files saved on this device (all puzzles included).`;
+  const version = await new Promise((res) => {
+    navigator.serviceWorker.addEventListener('message', function on(e) { if (e.data && e.data.version) { navigator.serviceWorker.removeEventListener('message', on); res(e.data.version); } });
+    navigator.serviceWorker.controller.postMessage('version');
+    setTimeout(() => res('?'), 1500);
+  });
+  return `✅ Ready offline: ${n} files saved on this device (all puzzles included). App version: ${version.replace('cpt-', '')}.`;
 }
 
 // ---------------------------------------------------------------- boot
