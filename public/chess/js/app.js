@@ -1,0 +1,910 @@
+import { Chess } from '../vendor/chess.js';
+import { Board } from './board.js';
+import { THEMES, GROUPS, STUDY_PLAN, HABITS, goalOf } from './themes.js';
+import { explainLine, explainMove, NAME } from './explain.js';
+import * as S from './store.js';
+
+const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
+const $ = (sel, el = document) => el.querySelector(sel);
+const app = $('#app');
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const bandOf = (r) => Math.max(800, Math.min(2400, Math.round(r / 100) * 100));
+const themeName = (k) => (THEMES[k] ? THEMES[k].name : k);
+const levelName = (b) => b < 1000 ? 'Beginner' : b < 1300 ? 'Novice' : b < 1600 ? 'Intermediate' : b < 1900 ? 'Advanced' : b < 2200 ? 'Expert' : 'Master';
+
+S.load();
+
+// ---------------------------------------------------------------- data
+const DATA = { index: null, bands: {} };
+async function loadIndex() {
+  if (!DATA.index) DATA.index = await (await fetch('data/index.json')).json();
+  return DATA.index;
+}
+async function loadBand(b) {
+  if (!DATA.bands[b]) {
+    const d = await (await fetch(`data/b${b}.json`)).json();
+    d.list = d.puzzles.map(([id, fen, moves, rating, themes]) => ({ id, fen, moves: moves.split(' '), rating, themes, band: b }));
+    d.byId = Object.fromEntries(d.list.map((p) => [p.id, p]));
+    DATA.bands[b] = d;
+  }
+  return DATA.bands[b];
+}
+async function puzzlesOf(b, theme) {
+  const d = await loadBand(b);
+  return (d.byTheme[theme] || []).map((i) => d.list[i]);
+}
+
+// ---------------------------------------------------------------- sound
+let actx;
+function beep(freqs, dur = 0.08, type = 'sine', vol = 0.06) {
+  if (!S.get().settings.sound) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    freqs.forEach((f, i) => {
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = type; o.frequency.value = f;
+      const t = actx.currentTime + i * dur;
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur * 1.6);
+      o.connect(g).connect(actx.destination); o.start(t); o.stop(t + dur * 1.7);
+    });
+  } catch { /* no audio */ }
+}
+const SND = {
+  move: () => beep([420], 0.05, 'triangle', 0.08),
+  capture: () => beep([300, 220], 0.05, 'triangle', 0.09),
+  good: () => beep([660, 880], 0.07),
+  win: () => beep([523, 659, 784, 1047], 0.08),
+  bad: () => beep([220, 160], 0.1, 'sawtooth', 0.04),
+};
+
+// ---------------------------------------------------------------- helpers
+function dests(chess) {
+  const m = new Map();
+  for (const mv of chess.moves({ verbose: true })) {
+    if (!m.has(mv.from)) m.set(mv.from, []);
+    m.get(mv.from).push(mv.to);
+  }
+  return m;
+}
+function kingInCheck(chess) {
+  if (!chess.inCheck()) return null;
+  for (const row of chess.board()) for (const c of row) if (c && c.type === 'k' && c.color === chess.turn()) return c.square;
+  return null;
+}
+const fmtMs = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; };
+function statusOf(id) {
+  const a = S.get().attempts[id];
+  if (!a) return 'new';
+  return a.s === 1 ? 'ok' : a.s > 0 ? 'half' : 'bad';
+}
+
+function applyBoardSettings(board) {
+  const st = S.get().settings;
+  board.animMs = st.anim ? 220 : 0;
+  if (board.showCoords !== st.coords) board.setCoords(st.coords);
+  document.documentElement.dataset.board = st.boardTheme;
+}
+
+// ---------------------------------------------------------------- puzzle runner
+// Renders a board + coaching panel and plays one puzzle at a time.
+class Runner {
+  constructor(el, opts = {}) {
+    this.opts = { hideThemes: false, quick: false, rated: true, mode: 'train', theme: null, ...opts };
+    el.innerHTML = `
+      <div class="play">
+        <div class="board-col"><div class="board-wrap"><div class="board"></div></div>
+          <div class="board-bar"><span class="turn-dot"></span><span class="turn-text"></span><span class="grow"></span><span class="clock"></span></div>
+        </div>
+        <div class="panel"></div>
+      </div>`;
+    this.el = el;
+    this.board = new Board($('.board', el), { onMove: (f, t, p) => this.userMove(f, t, p) });
+    applyBoardSettings(this.board);
+    this.panel = $('.panel', el);
+    this.clockEl = $('.clock', el);
+    this.tick = setInterval(() => this.updateClock(), 500);
+  }
+
+  destroy() { clearInterval(this.tick); this.dead = true; }
+
+  updateClock() {
+    if (this.dead) return clearInterval(this.tick);
+    if (this.p && !this.done && this.t0) this.clockEl.textContent = '⏱ ' + fmtMs(Date.now() - this.t0);
+  }
+
+  async start(p, retry = false) {
+    this.p = p; this.ply = 0; this.failed = false; this.hint = 0; this.done = false; this.recorded = retry; this.ratingDiff = 0;
+    this.t0 = 0; this.token = Symbol();
+    const tok = this.token;
+    this.chess = new Chess(p.fen);
+    this.solver = this.chess.turn() === 'w' ? 'b' : 'w';
+    this.board.setArrows([]); this.board.setMarks({});
+    this.board.setOrientation(this.solver);
+    this.board.setPosition(this.chess.board());
+    this.board.setMovable(null);
+    this.clockEl.textContent = '';
+    const side = this.solver === 'w' ? 'White' : 'Black';
+    $('.turn-dot', this.el).className = 'turn-dot ' + this.solver;
+    $('.turn-text', this.el).textContent = `You play ${side}`;
+    this.renderPanel('wait');
+    await sleep(this.opts.quick ? 350 : 650);
+    if (tok !== this.token || this.dead) return;
+    this.playMove(this.p.moves[0]);
+    this.ply = 1;
+    this.t0 = Date.now();
+    this.enable();
+    this.renderPanel('think');
+  }
+
+  playMove(uci) {
+    const mv = this.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    this.board.setPosition(this.chess.board(), { lastMove: [mv.from, mv.to], check: kingInCheck(this.chess), animate: { from: mv.from, to: mv.to } });
+    (mv.captured ? SND.capture : SND.move)();
+    return mv;
+  }
+
+  enable() { this.board.setMovable(this.chess.turn(), dests(this.chess)); }
+
+  async userMove(from, to, promo) {
+    if (this.done || this.busy) return;
+    const tok = this.token;
+    const expected = this.p.moves[this.ply];
+    let uci = from + to + (promo || '');
+    const test = new Chess(this.chess.fen());
+    let mv;
+    try { mv = test.move({ from, to, promotion: promo || 'q' }); } catch { return; }
+    if (!promo && mv.promotion) uci += mv.promotion;
+    const altMate = test.isCheckmate();
+    if (uci === expected || altMate) {
+      this.playMove(uci);
+      this.board.setMarks({});
+      this.ply++;
+      if (altMate || this.ply >= this.p.moves.length) return this.finish(true);
+      this.board.setMovable(null);
+      this.busy = true;
+      SND.good();
+      this.renderPanel('good');
+      await sleep(this.opts.quick ? 250 : 450);
+      this.busy = false;
+      if (tok !== this.token) return;
+      this.playMove(this.p.moves[this.ply]);
+      this.ply++;
+      this.enable();
+    } else {
+      // wrong move: show it, explain briefly, take it back
+      SND.bad();
+      const fenBefore = this.chess.fen();
+      const why = this.whyWrong(fenBefore, uci);
+      this.playMove(uci);
+      this.board.setMovable(null);
+      this.busy = true;
+      this.fail();
+      this.renderPanel('wrong', why);
+      if (this.opts.quick) {
+        await sleep(500);
+        this.busy = false;
+        if (tok !== this.token) return;
+        this.chess.undo();
+        this.board.setPosition(this.chess.board(), { check: kingInCheck(this.chess) });
+        this.board.setArrows([{ from: expected.slice(0, 2), to: expected.slice(2, 4), color: 'g' }]);
+        return this.finish(false);
+      }
+      await sleep(900);
+      this.busy = false;
+      if (tok !== this.token) return;
+      this.chess.undo();
+      this.board.setPosition(this.chess.board(), { lastMove: null, check: kingInCheck(this.chess) });
+      this.enable();
+    }
+  }
+
+  whyWrong(fen, uci) {
+    const c = new Chess(fen);
+    const me = c.turn(), opp = me === 'w' ? 'b' : 'w';
+    const mv = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    if (c.isStalemate()) return 'That is stalemate — a draw! Always check that the opponent still has a legal move.';
+    const att = c.attackers(mv.to, opp);
+    const def = c.attackers(mv.to, me);
+    if (att.length && !def.length && mv.piece !== 'k') return `Careful: your ${NAME[mv.piece]} on ${mv.to} could simply be captured.`;
+    const exp = new Chess(fen);
+    const e = exp.move({ from: this.p.moves[this.ply].slice(0, 2), to: this.p.moves[this.ply].slice(2, 4), promotion: this.p.moves[this.ply][4] });
+    if (exp.inCheck() && !c.inCheck()) return 'There is a stronger, more forcing move. Did you look at every check?';
+    if (e.captured && !mv.captured) return 'There is a stronger move. Did you look at every capture?';
+    return 'Not the best move. Ask: what does your opponent\'s last move allow? Look for checks, captures and threats.';
+  }
+
+  fail() {
+    if (this.failed) return;
+    this.failed = true;
+    this.record(0);
+  }
+
+  record(s) {
+    if (this.recorded) return;
+    this.recorded = true;
+    const p = this.p;
+    this.ratingDiff = S.record({ id: p.id, band: p.band, theme: this.opts.theme, themes: p.themes, pr: p.rating, s,
+      ms: Date.now() - (this.t0 || Date.now()), mode: this.opts.mode, rated: this.opts.rated && !S.get().attempts[p.id] });
+    if (this.opts.onRecord) this.opts.onRecord(s);
+  }
+
+  finish(ok) {
+    this.done = true;
+    this.board.setMovable(null);
+    const s = this.failed ? 0 : this.hint >= 2 ? 0 : this.hint === 1 ? 0.5 : 1;
+    if (ok && !this.failed) this.record(s);
+    if (ok) SND.win();
+    this.result = { ok: ok && !this.failed, s: this.failed ? 0 : s, ms: Date.now() - this.t0 };
+    if (this.opts.quick) {
+      this.renderPanel(ok && !this.failed ? 'solved' : 'failed');
+      if (this.opts.onDone) this.opts.onDone(this.result);
+      return;
+    }
+    this.lesson = explainLine(this.p.fen, this.p.moves);
+    this.viewIdx = this.p.moves.length - 1;
+    this.renderPanel(ok && !this.failed ? 'solved' : 'failed');
+    this.showStep(this.viewIdx);
+    if (this.opts.onDone) this.opts.onDone(this.result);
+  }
+
+  // hint level 1: which piece, 2: which move, 3: full solution
+  async useHint() {
+    if (this.done || this.busy || !this.t0) return;
+    const exp = this.p.moves[this.ply];
+    this.hint++;
+    if (this.hint === 1) {
+      const pc = this.chess.get(exp.slice(0, 2));
+      this.board.setMarks({ [exp.slice(0, 2)]: 'hint' });
+      this.renderPanel('hint1', `Move your ${NAME[pc.type]} (highlighted). Where can it go to create a check, a capture or a big threat?`);
+    } else if (this.hint === 2) {
+      this.board.setArrows([{ from: exp.slice(0, 2), to: exp.slice(2, 4), color: 'g' }]);
+      this.fail();
+      const ex = explainMove(this.chess.fen(), exp, true);
+      this.renderPanel('hint2', `Play <b>${esc(ex.san)}</b>. ${esc(ex.text)}`);
+    } else {
+      this.fail();
+      this.busy = true;
+      this.board.setMovable(null);
+      while (this.ply < this.p.moves.length && !this.dead) {
+        this.playMove(this.p.moves[this.ply]);
+        this.ply++;
+        await sleep(650);
+      }
+      this.busy = false;
+      this.finish(false);
+    }
+  }
+
+  showStep(i) {
+    this.viewIdx = i;
+    const c = new Chess(this.p.fen);
+    let mv;
+    for (let k = 0; k <= i; k++) { const u = this.p.moves[k]; mv = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); }
+    this.board.setPosition(c.board(), { lastMove: [mv.from, mv.to], check: kingInCheck(c) });
+    const st = this.lesson.steps[i];
+    this.board.setArrows(st.arrows || []);
+    this.board.setMarks({});
+    this.panel.querySelectorAll('.step').forEach((d) => d.classList.toggle('cur', +d.dataset.i === i));
+  }
+
+  themeChips(themes) {
+    return themes.split(' ').filter((t) => THEMES[t]).map((t) => `<a class="chip" href="#/learn/${t}">${esc(THEMES[t].name)}</a>`).join('');
+  }
+
+  renderPanel(state, msg = '') {
+    const p = this.p, o = this.opts;
+    const sideName = this.solver === 'w' ? 'White' : 'Black';
+    const goal = goalOf(p.themes, sideName);
+    const th = o.theme && THEMES[o.theme] && o.theme !== 'mix' ? THEMES[o.theme] : null;
+    let h = `<div class="pz-head"><div><div class="goal">${esc(goal)}</div>
+      <div class="muted small">Puzzle rating ${o.hideThemes && !this.done ? '?' : p.rating}${o.extraHead ? ' · ' + o.extraHead : ''}</div></div></div>`;
+
+    const msgs = {
+      wait: ['info', 'Watch your opponent\'s move…'],
+      think: ['info', 'Your turn. Find the best move.'],
+      good: ['good', '✓ Correct! Keep going…'],
+      wrong: ['bad', '✗ ' + msg],
+      hint1: ['hint', '💡 ' + msg],
+      hint2: ['hint', '💡 ' + msg],
+      solved: ['good', this.hint ? '✓ Solved with a hint.' : '✓ Solved! Well done.'],
+      failed: ['bad', o.quick ? '✗ Missed — the green arrow shows the right move.' : 'Solution shown below — study it, then try the next one.'],
+    };
+    const [cls, txt] = msgs[state] || ['info', ''];
+    h += `<div class="msg ${cls}">${state === 'hint2' ? txt : esc(txt)}</div>`;
+
+    if (!this.done) {
+      if (!o.quick) {
+        h += `<div class="row gap"><button class="btn" data-a="hint">💡 ${this.hint === 0 ? 'Hint' : this.hint === 1 ? 'Show the move' : 'Show solution'}</button>
+          ${this.hint === 0 ? '<button class="btn ghost" data-a="solution">Show solution</button>' : ''}</div>`;
+        h += `<details class="coach" ${S.get().games < 15 ? 'open' : ''}><summary>How to think (checklist)</summary>
+          <ol class="cct"><li><b>Why</b> did the opponent play that? What does it attack, what did it stop defending?</li>
+          <li><b>Checks</b> — list every check, even "crazy" ones.</li>
+          <li><b>Captures</b> — every capture. Is anything undefended?</li>
+          <li><b>Threats</b> — moves that attack something big or threaten mate.</li>
+          <li><b>Calculate</b> the opponent's best reply before you move.</li></ol></details>`;
+        if (th && !o.hideThemes) {
+          h += `<details class="coach"><summary>What to look for: ${esc(th.name)}</summary><p>${esc(th.what)}</p><ul>${th.spot.map((s) => `<li>${esc(s)}</li>`).join('')}</ul></details>`;
+        }
+      }
+    } else if (!o.quick) {
+      const diff = this.ratingDiff;
+      if (diff) h += `<div class="rdiff ${diff > 0 ? 'up' : 'down'}">Your rating: ${S.get().rating} (${diff > 0 ? '+' : ''}${diff})</div>`;
+      h += `<h3>Why it works</h3><div class="steps">` + this.lesson.steps.map((st) =>
+        `<div class="step ${st.mine ? 'mine' : 'theirs'}" data-i="${st.i}"><div class="san">${esc(st.label)}</div><div class="why">${esc(st.text || '')}</div></div>`).join('') + '</div>';
+      h += `<div class="summary">${esc(this.lesson.summary)}</div>`;
+      h += `<div class="muted small">Tap a move to see the position. ← → keys also work.</div>`;
+      h += `<h3>Themes in this puzzle</h3><div class="chips">${this.themeChips(p.themes)}</div>`;
+      const first = p.themes.split(' ').find((t) => THEMES[t] && THEMES[t].group && THEMES[t].group !== 'time' && THEMES[t].group !== 'phase');
+      if (first) h += `<div class="lesson"><b>${esc(THEMES[first].name)}:</b> ${esc(THEMES[first].why)}</div>`;
+      h += `<div class="row gap wrap">${o.next !== false ? '<button class="btn primary" data-a="next">Next puzzle →</button>' : ''}
+        <button class="btn" data-a="retry">↺ Retry</button>
+        <a class="btn ghost" href="https://lichess.org/training/${p.id}" target="_blank" rel="noopener">Open on Lichess ↗</a></div>`;
+    }
+    this.panel.innerHTML = h;
+    this.panel.onclick = (e) => {
+      const a = e.target.closest('[data-a]');
+      const step = e.target.closest('.step');
+      if (step && this.done && this.lesson) return this.showStep(+step.dataset.i);
+      if (!a) return;
+      if (a.dataset.a === 'hint') this.useHint();
+      if (a.dataset.a === 'solution') { this.hint = 2; this.useHint(); }
+      if (a.dataset.a === 'retry') this.start(this.p, true);
+      if (a.dataset.a === 'next' && this.opts.onNext) this.opts.onNext();
+    };
+  }
+
+  key(e) {
+    if (!this.done || !this.lesson) return;
+    if (e.key === 'ArrowLeft' && this.viewIdx > 0) this.showStep(this.viewIdx - 1);
+    if (e.key === 'ArrowRight' && this.viewIdx < this.p.moves.length - 1) this.showStep(this.viewIdx + 1);
+    if ((e.key === 'n' || e.key === 'Enter') && this.opts.onNext) this.opts.onNext();
+  }
+}
+
+// ---------------------------------------------------------------- router
+let current = null; // active runner/cleanup
+function cleanup() {
+  if (current && current.destroy) current.destroy();
+  current = null;
+  document.onkeydown = null;
+}
+function nav(hash) { location.hash = hash; }
+window.addEventListener('hashchange', route);
+
+async function route() {
+  cleanup();
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  const [r, a, b, c] = parts;
+  document.querySelectorAll('.nav a').forEach((x) => x.classList.toggle('on', (x.getAttribute('href') || '').replace('#/', '') === (r || '')));
+  window.scrollTo(0, 0);
+  try {
+    if (!r) return await viewHome();
+    if (r === 'levels') return await viewLevels();
+    if (r === 'level') return await viewLevel(+a);
+    if (r === 'set') return await viewSet(+a, b, c ? +c : null);
+    if (r === 'p') return await viewSingle(+a, b);
+    if (r === 'smart') return await viewSmart();
+    if (r === 'test') return viewTestMenu();
+    if (r === 'placement') return await viewPlacement();
+    if (r === 'rush') return await viewRush(a);
+    if (r === 'exam') return await viewExam(a);
+    if (r === 'review') return await viewReview();
+    if (r === 'learn') return a ? viewTheme(a) : viewLearn();
+    if (r === 'stats') return viewStats();
+    if (r === 'settings') return viewSettings();
+    viewHome();
+  } catch (err) {
+    console.error(err);
+    app.innerHTML = `<div class="card"><h2>Something went wrong</h2><p>${esc(err.message)}</p><p class="muted">If you are offline, open the app once online so the puzzles can be saved.</p><a class="btn" href="#/">Home</a></div>`;
+  }
+}
+
+function ratingBadge() {
+  const st = S.get();
+  const prov = st.rd > 110 ? '?' : '';
+  return `${st.rating}${prov}`;
+}
+
+// ---------------------------------------------------------------- home
+async function viewHome() {
+  const st = S.get();
+  const today = S.todayCount(), goal = st.settings.dailyGoal;
+  const due = S.dueReviews().length;
+  const myBand = bandOf(st.rating);
+  const stats = S.themeStats();
+  const weak = Object.entries(stats).filter(([k, v]) => THEMES[k] && THEMES[k].group && THEMES[k].group !== 'time' && THEMES[k].group !== 'phase' && v.n >= 4)
+    .map(([k, v]) => [k, v.ok / v.n, v.n]).sort((x, y) => x[1] - y[1]).slice(0, 3);
+  const isNew = st.games === 0 && st.tests.length === 0;
+
+  app.innerHTML = `
+    ${isNew ? `<div class="card hero"><h2>Welcome! 👋</h2>
+      <p>This app trains you with <b>real puzzles from rated games</b>, from 800 to 2400, sorted by level and by theme — and after each one it explains <b>what to do and why</b>.</p>
+      <p><b>Start here:</b> take the 20-puzzle placement test (~10–15 min) so the app knows your level. Or set it yourself in Settings.</p>
+      <div class="row gap wrap"><a class="btn primary" href="#/placement">Take the placement test</a><a class="btn" href="#/learn">How to use this app</a></div></div>` : ''}
+    <div class="grid2">
+      <div class="card stat-card">
+        <div class="muted small">Your puzzle rating</div>
+        <div class="big">${ratingBadge()}</div>
+        <div class="muted small">${st.rd > 110 ? 'Provisional — keeps adjusting as you solve' : levelName(myBand) + ' level'} · ${st.games} rated puzzles</div>
+        <div class="progress"><div style="width:${Math.min(100, (today / goal) * 100)}%"></div></div>
+        <div class="small">Today: <b>${today}</b> / ${goal} puzzles ${today >= goal ? '✅' : ''} · 🔥 ${S.streakDays()}-day streak</div>
+      </div>
+      <div class="card">
+        <a class="btn primary block" href="#/smart">▶ Smart training <span class="small">— puzzles at your level, focused on your weak spots</span></a>
+        <a class="btn block" href="#/levels">📚 Train by level & theme <span class="small">— 800 → 2400</span></a>
+        <a class="btn block" href="#/test">🎯 Test my skills <span class="small">— placement test, timed rush, exams</span></a>
+        <a class="btn block" href="#/review">🔁 Review mistakes <span class="small">${due ? `— <b>${due}</b> due today` : '— nothing due'}</span></a>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Suggested for you</h3>
+      ${weak.length ? `<p class="muted">Your weakest themes so far (accuracy):</p><div class="row gap wrap">${weak.map(([k, acc]) =>
+        `<a class="btn" href="#/set/${myBand}/${k}">${esc(themeName(k))} · ${Math.round(acc * 100)}%</a>`).join('')}</div>`
+      : `<p class="muted">Solve a few puzzles and I'll find your weak spots. A good start for ~1000–1200:</p>
+         <div class="row gap wrap">${['mateIn1', 'hangingPiece', 'fork', 'pin'].map((k) => `<a class="btn" href="#/set/${myBand}/${k}">${esc(themeName(k))} @ ${myBand}</a>`).join('')}</div>`}
+      <p class="small muted">Tip: train mostly at your level (${myBand}) and 100–200 above it. Too easy = no learning; too hard = guessing.</p>
+    </div>`;
+}
+
+// ---------------------------------------------------------------- levels
+async function viewLevels() {
+  const idx = await loadIndex();
+  const st = S.get();
+  const myBand = bandOf(st.rating);
+  const solvedBy = {};
+  for (const h of st.history) if (h.s === 1) solvedBy[h.band] = (solvedBy[h.band] || new Set()).add(h.id);
+  app.innerHTML = `<div class="card"><h2>Choose a level</h2>
+    <p class="muted">Each level is a 100-point rating range (e.g. <b>1200</b> = puzzles rated 1150–1249). Inside each level the puzzles are split by theme, ~20 per theme. Your level is <b>${myBand}</b>.</p></div>
+    <div class="bands">${BANDS.map((b) => {
+      const n = (solvedBy[b] && solvedBy[b].size) || 0;
+      const rel = b - myBand;
+      const tag = rel === 0 ? 'Your level' : rel > 0 && rel <= 200 ? 'Stretch' : rel < 0 && rel >= -100 ? 'Warm-up' : '';
+      return `<a class="band ${rel === 0 ? 'mine' : ''}" href="#/level/${b}"><div class="bn">${b}</div><div class="small">${levelName(b)}</div>
+        <div class="small muted">${Object.keys(idx.bands[b] || {}).length - 1} themes${n ? ` · ✓${n}` : ''}</div>${tag ? `<div class="tag">${tag}</div>` : ''}</a>`;
+    }).join('')}</div>`;
+}
+
+async function viewLevel(b) {
+  const idx = await loadIndex();
+  const counts = idx.bands[b] || {};
+  const d = await loadBand(b);
+  const prog = (theme) => {
+    const ids = (d.byTheme[theme] || []).map((i) => d.list[i].id);
+    const ok = ids.filter((id) => statusOf(id) === 'ok').length;
+    const tried = ids.filter((id) => statusOf(id) !== 'new').length;
+    return { ok, tried, n: ids.length };
+  };
+  const tile = (k) => {
+    const t = THEMES[k], pr = prog(k);
+    if (!pr.n) return '';
+    return `<a class="tile" href="#/set/${b}/${k}"><div class="tn">${esc(t.name)}</div><div class="small muted">${esc(t.short)}</div>
+      <div class="progress thin"><div style="width:${(pr.ok / pr.n) * 100}%"></div></div><div class="small">${pr.ok}/${pr.n} solved${pr.tried > pr.ok ? ` · ${pr.tried - pr.ok} missed` : ''}</div></a>`;
+  };
+  const i = BANDS.indexOf(b);
+  app.innerHTML = `<div class="card"><div class="row between"><a class="btn ghost" href="#/levels">← Levels</a>
+      <div class="row gap">${i > 0 ? `<a class="btn ghost" href="#/level/${b - 100}">← ${b - 100}</a>` : ''}${i < BANDS.length - 1 ? `<a class="btn ghost" href="#/level/${b + 100}">${b + 100} →</a>` : ''}</div></div>
+      <h2>Level ${b} <span class="muted small">${levelName(b)} · puzzles rated ${b - 50}–${b + 49}</span></h2>
+      <div class="tiles">${tile('mix')}</div></div>
+    ${GROUPS.map((g) => {
+      const tiles = Object.keys(THEMES).filter((k) => THEMES[k].group === g.key && counts[k]).map(tile).join('');
+      return tiles ? `<div class="card"><h3>${g.icon} ${esc(g.name)}</h3><p class="muted small">${esc(g.blurb)}</p><div class="tiles">${tiles}</div></div>` : '';
+    }).join('')}`;
+}
+
+// ---------------------------------------------------------------- set player (band + theme, ~20 puzzles)
+async function viewSet(b, theme, n) {
+  const list = await puzzlesOf(b, theme);
+  if (!list.length) throw new Error('No puzzles for this theme at this level.');
+  if (n == null) {
+    const firstNew = list.findIndex((p) => statusOf(p.id) === 'new');
+    n = firstNew >= 0 ? firstNew : 0;
+  }
+  n = Math.max(0, Math.min(list.length - 1, n));
+  app.innerHTML = `<div class="set-head card slim"><div class="row between wrap gap">
+      <div><a href="#/level/${b}" class="muted">← Level ${b}</a> · <b>${esc(themeName(theme))}</b> · puzzle ${n + 1}/${list.length}</div>
+      <div class="dots">${list.map((p, i) => `<a href="#/set/${b}/${theme}/${i}" class="dot ${statusOf(p.id)} ${i === n ? 'cur' : ''}" title="${i + 1}"></a>`).join('')}</div>
+    </div></div><div id="runner"></div>`;
+  const next = () => {
+    const after = list.findIndex((p, i) => i > n && statusOf(p.id) !== 'ok');
+    if (after >= 0) nav(`#/set/${b}/${theme}/${after}`);
+    else if (n < list.length - 1) nav(`#/set/${b}/${theme}/${n + 1}`);
+    else nav(`#/level/${b}`);
+  };
+  const runner = new Runner($('#runner'), {
+    theme, mode: 'set', hideThemes: theme === 'mix', onNext: next,
+    onDone: (res) => {
+      const dot = document.querySelectorAll('.dots .dot')[n];
+      if (dot) dot.className = `dot ${statusOf(list[n].id)} cur`;
+      if (res.ok && S.get().settings.autoNext) setTimeout(() => { if (current === runner) next(); }, 1500);
+    },
+  });
+  current = runner;
+  document.onkeydown = (e) => runner.key(e);
+  runner.start(list[n]);
+}
+
+async function viewSingle(b, id) {
+  const d = await loadBand(b);
+  const p = d.byId[id];
+  if (!p) throw new Error('Puzzle not found');
+  app.innerHTML = `<div class="card slim"><a href="javascript:history.back()" class="muted">← Back</a> · Puzzle ${esc(id)} (level ${b})</div><div id="runner"></div>`;
+  const runner = new Runner($('#runner'), { mode: 'single', onNext: () => history.back() });
+  current = runner;
+  document.onkeydown = (e) => runner.key(e);
+  runner.start(p);
+}
+
+// ---------------------------------------------------------------- smart training
+async function weightedTheme(band) {
+  const d = await loadBand(band);
+  const stats = S.themeStats();
+  const keys = Object.keys(d.byTheme).filter((k) => THEMES[k] && THEMES[k].group && THEMES[k].group !== 'phase');
+  const w = keys.map((k) => {
+    const s = stats[k];
+    const acc = s && s.n >= 3 ? s.ok / s.n : 0.6;
+    return Math.max(0.15, 1.2 - acc) * (k === 'endgame' || k === 'oneMove' ? 0.5 : 1);
+  });
+  let r = Math.random() * w.reduce((a, x) => a + x, 0);
+  for (let i = 0; i < keys.length; i++) { r -= w[i]; if (r <= 0) return keys[i]; }
+  return keys[0];
+}
+
+async function smartPick() {
+  const st = S.get();
+  const roll = Math.random();
+  const off = roll < 0.2 ? -100 : roll < 0.65 ? 0 : roll < 0.9 ? 100 : 200;
+  const band = Math.max(800, Math.min(2400, bandOf(st.rating) + off));
+  const theme = await weightedTheme(band);
+  const list = await puzzlesOf(band, theme);
+  const fresh = list.filter((p) => statusOf(p.id) === 'new');
+  const d = await loadBand(band);
+  const p = fresh.length ? pick(fresh) : pick(d.list.filter((x) => statusOf(x.id) === 'new')) || pick(list);
+  return { p, theme };
+}
+
+async function viewSmart() {
+  app.innerHTML = `<div class="card slim"><div class="row between"><div><b>Smart training</b> <span class="muted small">— adapts to your rating, more puzzles from your weak themes. The theme is hidden, like in a real game.</span></div><div class="small" id="sess"></div></div></div><div id="runner"></div>`;
+  let n = 0, ok = 0;
+  const runner = new Runner($('#runner'), {
+    mode: 'smart', hideThemes: true,
+    onNext: async () => { const { p, theme } = await smartPick(); runner.opts.theme = theme; runner.start(p); },
+    onDone: (res) => { n++; if (res.ok) ok++; $('#sess').textContent = `This session: ${ok}/${n}`; },
+  });
+  current = runner;
+  document.onkeydown = (e) => runner.key(e);
+  const { p, theme } = await smartPick();
+  runner.opts.theme = theme;
+  runner.start(p);
+}
+
+// ---------------------------------------------------------------- review (spaced repetition)
+async function viewReview() {
+  const due = S.dueReviews();
+  const all = Object.keys(S.get().review).length;
+  if (!due.length) {
+    app.innerHTML = `<div class="card"><h2>🔁 Review mistakes</h2><p>Nothing to review right now. ${all ? `${all} puzzle(s) are scheduled for later.` : ''}</p>
+      <p class="muted">Every puzzle you miss comes back after 1 day, then 3, 7 and 21 days once you solve it. Repetition is how patterns stick.</p><a class="btn primary" href="#/smart">Smart training</a></div>`;
+    return;
+  }
+  app.innerHTML = `<div class="card slim"><b>Review</b> · <span id="rv-left">${due.length}</span> left · <span class="muted small">puzzles you missed before</span></div><div id="runner"></div>`;
+  let i = 0;
+  const go = async () => {
+    if (i >= due.length) { app.innerHTML = `<div class="card"><h2>Review done ✅</h2><p>Great work. Come back tomorrow for the next batch.</p><a class="btn primary" href="#/">Home</a></div>`; return; }
+    const it = due[i];
+    const d = await loadBand(it.band);
+    const p = d.byId[it.id];
+    i++;
+    $('#rv-left').textContent = due.length - i + 1;
+    if (!p) return go();
+    runner.opts.theme = it.theme;
+    runner.start(p);
+  };
+  const runner = new Runner($('#runner'), { mode: 'review', rated: false, onNext: go });
+  current = runner;
+  document.onkeydown = (e) => runner.key(e);
+  go();
+}
+
+// ---------------------------------------------------------------- tests
+function viewTestMenu() {
+  const st = S.get();
+  const lastTest = st.tests[st.tests.length - 1];
+  const myBand = bandOf(st.rating);
+  app.innerHTML = `
+    <div class="card"><h2>🎯 Test your skills</h2><p class="muted">Tests are separate from training: they measure, training improves. Do a placement test every few weeks to see your progress.</p></div>
+    <div class="grid2">
+      <div class="card"><h3>📏 Placement test</h3><p>20 mixed puzzles that adapt to you: solve one and the next is harder, miss one and it gets easier. At the end you get an estimated rating and a theme-by-theme report.</p>
+        <p class="small muted">No time limit — think as in a real game. ~10–15 minutes.${lastTest ? ` Last result: <b>${lastTest.rating}</b> (${new Date(lastTest.t).toLocaleDateString()})` : ''}</p>
+        <a class="btn primary" href="#/placement">Start placement test</a></div>
+      <div class="card"><h3>⚡ Puzzle rush</h3><p>Solve as many as you can against the clock. Starts easy and gets harder. 3 mistakes and it's over. Trains speed and pattern recognition.</p>
+        <p class="small muted">Best: 3 min <b>${st.rushBest['3'] || 0}</b> · 5 min <b>${st.rushBest['5'] || 0}</b> · survival <b>${st.rushBest.survival || 0}</b></p>
+        <div class="row gap wrap"><a class="btn primary" href="#/rush/3">3 minutes</a><a class="btn" href="#/rush/5">5 minutes</a><a class="btn" href="#/rush/survival">Survival (no clock)</a></div></div>
+    </div>
+    <div class="card"><h3>📝 Theme exam</h3><p>10 puzzles of one theme around your level (${myBand}). Tells you whether you master that pattern (80%+) or need more training.</p>
+      <div class="chips">${['mateIn1', 'mateIn2', 'mateIn3', 'fork', 'pin', 'skewer', 'discoveredAttack', 'hangingPiece', 'trappedPiece', 'backRankMate', 'deflection', 'attraction', 'sacrifice', 'defensiveMove', 'quietMove', 'pawnEndgame', 'rookEndgame', 'promotion']
+        .map((k) => `<a class="chip big" href="#/exam/${k}">${esc(themeName(k))}</a>`).join('')}</div></div>`;
+}
+
+// maximum-likelihood rating from results [{pr, s}]
+function estimate(results) {
+  let best = 1200, bestL = -Infinity;
+  for (let R = 500; R <= 2800; R += 5) {
+    let L = -((R - 1200) ** 2) / (2 * 700 ** 2); // weak prior
+    for (const { pr, s } of results) {
+      const E = 1 / (1 + 10 ** ((pr - R) / 400));
+      L += s * Math.log(E) + (1 - s) * Math.log(1 - E);
+    }
+    if (L > bestL) { bestL = L; best = R; }
+  }
+  return best;
+}
+
+async function puzzleNear(rating, exclude, theme = null) {
+  const band = bandOf(rating);
+  for (const b of [band, band + 100, band - 100]) {
+    if (b < 800 || b > 2400) continue;
+    const d = await loadBand(b);
+    let pool = theme ? (d.byTheme[theme] || []).map((i) => d.list[i]) : d.list;
+    pool = pool.filter((p) => !exclude.has(p.id));
+    const freshPool = pool.filter((p) => statusOf(p.id) === 'new');
+    const cand = freshPool.length ? freshPool : pool;
+    if (cand.length) {
+      cand.sort((x, y) => Math.abs(x.rating - rating) - Math.abs(y.rating - rating));
+      return pick(cand.slice(0, 8));
+    }
+  }
+  return null;
+}
+
+async function viewPlacement() {
+  const N = 20;
+  let est = Math.max(900, Math.min(1400, S.get().rating)), step = 250;
+  const results = [], seen = new Set();
+  app.innerHTML = `<div class="card slim"><div class="row between"><div><b>Placement test</b> · <span id="pt-n">1</span>/${N}</div><div class="progress thin w40"><div id="pt-bar" style="width:0"></div></div></div>
+    <div class="muted small">Take your time. No hints. One try per puzzle.</div></div><div id="runner"></div>`;
+  const runner = new Runner($('#runner'), { mode: 'test', rated: false, hideThemes: true, quick: true,
+    onDone: async (res) => {
+      results.push({ pr: runner.p.rating, s: res.ok ? 1 : 0, themes: runner.p.themes, id: runner.p.id, band: runner.p.band, ms: res.ms });
+      est += res.ok ? step : -step;
+      step = Math.max(50, step * 0.8);
+      await sleep(res.ok ? 700 : 1600);
+      if (runner.dead) return;
+      if (results.length >= N) return finishPlacement(results);
+      $('#pt-n').textContent = results.length + 1;
+      $('#pt-bar').style.width = `${(results.length / N) * 100}%`;
+      next();
+    } });
+  current = runner;
+  const next = async () => { const p = await puzzleNear(est, seen); seen.add(p.id); runner.start(p); };
+  next();
+}
+
+function finishPlacement(results) {
+  cleanup();
+  const rating = Math.round(estimate(results) / 10) * 10;
+  const st = S.get();
+  st.tests.push({ t: Date.now(), rating, n: results.length, ok: results.filter((r) => r.s).length });
+  S.save();
+  const byTheme = {};
+  for (const r of results) for (const t of r.themes.split(' ')) {
+    if (!THEMES[t] || !THEMES[t].group || THEMES[t].group === 'time' || THEMES[t].group === 'phase') continue;
+    (byTheme[t] = byTheme[t] || { n: 0, ok: 0 }); byTheme[t].n++; byTheme[t].ok += r.s;
+  }
+  const rows = Object.entries(byTheme).sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n);
+  const band = bandOf(rating);
+  app.innerHTML = `<div class="card"><h2>Your result</h2>
+    <div class="big">${rating}</div><p>Estimated puzzle rating (${levelName(band)}). You solved <b>${results.filter((r) => r.s).length}/${results.length}</b>.</p>
+    <p class="muted small">Puzzle ratings run a bit higher than game ratings on most sites — compare test results with each other over time.</p>
+    <div class="row gap wrap"><button class="btn primary" id="set-r">Use ${rating} as my rating</button><a class="btn" href="#/level/${band}">Train at level ${band}</a><a class="btn ghost" href="#/">Home</a></div></div>
+    <div class="card"><h3>Theme report</h3><table class="tbl"><tr><th>Theme</th><th>Result</th><th></th></tr>
+      ${rows.map(([k, v]) => `<tr><td>${esc(themeName(k))}</td><td>${v.ok}/${v.n}</td><td><a href="#/set/${band}/${k}">train</a> · <a href="#/learn/${k}">learn</a></td></tr>`).join('')}</table></div>
+    <div class="card"><h3>Puzzles of the test</h3><div class="chips">${results.map((r, i) => `<a class="chip ${r.s ? 'ok' : 'bad'}" href="#/p/${r.band}/${r.id}">${i + 1}. ${r.pr} ${r.s ? '✓' : '✗'}</a>`).join('')}</div>
+      <p class="small muted">Tap a puzzle to replay it with the full explanation.</p></div>`;
+  $('#set-r').onclick = () => { st.rating = rating; st.rd = Math.min(st.rd, 150); S.save(); nav('#/'); };
+}
+
+async function viewRush(kind) {
+  const secs = kind === '3' ? 180 : kind === '5' ? 300 : 0;
+  const st = S.get();
+  let lives = 3, score = 0, level = Math.max(700, Math.min(1500, st.rating - 350));
+  const seen = new Set(), log = [];
+  let endAt = 0, over = false;
+  app.innerHTML = `<div class="card slim rush-head"><div class="row between"><div><b>${secs ? `Puzzle rush ${kind} min` : 'Survival'}</b></div>
+    <div class="row gap"><span>Score <b id="r-score">0</b></span><span id="r-lives">❤️❤️❤️</span>${secs ? '<span class="timer" id="r-time"></span>' : ''}</div></div></div>
+    <div id="runner"></div>`;
+  const runner = new Runner($('#runner'), { mode: 'rush', rated: false, hideThemes: true, quick: true, extraHead: 'rush',
+    onDone: async (res) => {
+      if (over) return;
+      log.push({ id: runner.p.id, band: runner.p.band, pr: runner.p.rating, ok: res.ok });
+      if (res.ok) { score++; level += 60; } else { lives--; }
+      $('#r-score').textContent = score;
+      $('#r-lives').textContent = '❤️'.repeat(lives) + '🖤'.repeat(3 - lives);
+      if (lives <= 0) return end();
+      await sleep(res.ok ? 250 : 900);
+      if (!over && !runner.dead) next();
+    } });
+  const timer = secs ? setInterval(() => {
+    const left = Math.max(0, endAt - Date.now());
+    const el = $('#r-time');
+    if (el) el.textContent = fmtMs(left).replace('m ', ':').replace('s', '');
+    if (left <= 0) end();
+  }, 250) : null;
+  current = { destroy() { over = true; runner.destroy(); if (timer) clearInterval(timer); } };
+  const next = async () => { const p = await puzzleNear(level, seen); seen.add(p.id); runner.start(p); };
+  const end = () => {
+    if (over) return;
+    over = true; runner.destroy(); if (timer) clearInterval(timer);
+    const key = secs ? kind : 'survival';
+    const best = st.rushBest[key] || 0;
+    if (score > best) { st.rushBest[key] = score; S.save(); }
+    app.innerHTML = `<div class="card"><h2>${secs && lives > 0 ? '⏰ Time!' : 'Game over'}</h2><div class="big">${score}</div>
+      <p>${score > best ? '🏆 New personal best!' : `Personal best: ${best}`}</p>
+      <div class="row gap wrap"><button class="btn primary" id="again">Play again</button><a class="btn" href="#/test">Other tests</a></div></div>
+      <div class="card"><h3>Puzzles</h3><div class="chips">${log.map((r, i) => `<a class="chip ${r.ok ? 'ok' : 'bad'}" href="#/p/${r.band}/${r.id}">${i + 1}. ${r.pr} ${r.ok ? '✓' : '✗'}</a>`).join('')}</div>
+      <p class="small muted">Review the red ones: tap to see the solution and the explanation.</p></div>`;
+    $('#again').onclick = () => route();
+  };
+  endAt = Date.now() + secs * 1000 + 700;
+  next();
+}
+
+async function viewExam(theme) {
+  const N = 10, results = [], seen = new Set();
+  const base = S.get().rating;
+  app.innerHTML = `<div class="card slim"><b>Exam: ${esc(themeName(theme))}</b> · <span id="ex-n">1</span>/${N} <span class="muted small">— around ${bandOf(base)}, no hints</span></div><div id="runner"></div>`;
+  const runner = new Runner($('#runner'), { mode: 'exam', rated: true, theme, quick: true,
+    onDone: async (res) => {
+      results.push({ ok: res.ok, id: runner.p.id, band: runner.p.band, pr: runner.p.rating });
+      await sleep(res.ok ? 700 : 1600);
+      if (runner.dead) return;
+      if (results.length >= N) {
+        cleanup();
+        const ok = results.filter((r) => r.ok).length;
+        const verdict = ok >= 8 ? ['✅ Mastered at this level', `Move on to level ${bandOf(base) + 100} or another theme.`]
+          : ok >= 5 ? ['🟡 Getting there', 'Train this theme a bit more, then take the exam again.'] : ['🔴 Needs work', 'Read the lesson, then train this theme at your level and 100 below.'];
+        app.innerHTML = `<div class="card"><h2>${esc(themeName(theme))}: ${ok}/${N}</h2><h3>${verdict[0]}</h3><p>${verdict[1]}</p>
+          <div class="row gap wrap"><a class="btn primary" href="#/set/${bandOf(base)}/${theme}">Train ${esc(themeName(theme))}</a><a class="btn" href="#/learn/${theme}">Read the lesson</a><a class="btn ghost" href="#/test">Tests</a></div></div>
+          <div class="card"><div class="chips">${results.map((r, i) => `<a class="chip ${r.ok ? 'ok' : 'bad'}" href="#/p/${r.band}/${r.id}">${i + 1}. ${r.pr} ${r.ok ? '✓' : '✗'}</a>`).join('')}</div></div>`;
+        return;
+      }
+      $('#ex-n').textContent = results.length + 1;
+      next();
+    } });
+  current = runner;
+  const next = async () => {
+    const r = base + (Math.random() * 200 - 100);
+    const p = await puzzleNear(r, seen, theme) || await puzzleNear(r, seen);
+    seen.add(p.id); runner.start(p);
+  };
+  next();
+}
+
+// ---------------------------------------------------------------- learn
+function viewLearn() {
+  const myBand = bandOf(S.get().rating);
+  app.innerHTML = `
+    <div class="card"><h2>📖 Learn</h2>
+      <p>How to use this app to improve from ~1000–1200:</p>
+      <ol>
+        <li><b>Daily: 15–30 minutes.</b> Smart training or one theme set. Consistency beats marathons.</li>
+        <li><b>Solve, don't guess.</b> Calculate the whole line before you move. A wrong guess teaches nothing.</li>
+        <li><b>Read the explanation</b> after every puzzle — even the solved ones. Ask yourself: what was the clue?</li>
+        <li><b>Do your reviews.</b> Missed puzzles come back after 1, 3, 7 and 21 days.</li>
+        <li><b>Test every 2–3 weeks</b> with the placement test and theme exams.</li>
+        <li><b>Play real games</b> (at least 15+10) and look for the same patterns there.</li>
+      </ol></div>
+    <div class="card"><h3>Habits of strong players</h3><div class="habits">${HABITS.map(([t, d]) => `<div><b>${esc(t)}</b><div class="small">${esc(d)}</div></div>`).join('')}</div></div>
+    <div class="card"><h3>A 12-week plan for 1000 → 1500</h3>
+      ${STUDY_PLAN.map((s) => `<div class="plan"><b>${esc(s.title)}</b><div class="small muted">${esc(s.tip)}</div>
+        <div class="chips">${s.themes.map((k) => `<a class="chip" href="#/learn/${k}">${esc(themeName(k))}</a><a class="chip go" href="#/set/${myBand}/${k}">▶ ${myBand}</a>`).join('')}</div></div>`).join('')}</div>
+    ${GROUPS.map((g) => `<div class="card"><h3>${g.icon} ${esc(g.name)}</h3><div class="tiles">${Object.entries(THEMES).filter(([, t]) => t.group === g.key)
+      .map(([k, t]) => `<a class="tile" href="#/learn/${k}"><div class="tn">${esc(t.name)}</div><div class="small muted">${esc(t.short)}</div></a>`).join('')}</div></div>`).join('')}`;
+}
+
+function viewTheme(k) {
+  const t = THEMES[k];
+  if (!t) return viewLearn();
+  const myBand = bandOf(S.get().rating);
+  const s = S.themeStats()[k];
+  const bands = [myBand - 100, myBand, myBand + 100, myBand + 200].filter((b) => b >= 800 && b <= 2400);
+  app.innerHTML = `<div class="card"><a href="#/learn" class="muted">← Learn</a><h2>${esc(t.name)}</h2><p class="lead">${esc(t.short)}</p>
+    <h3>What it is</h3><p>${esc(t.what)}</p>
+    <h3>How to spot it</h3><ul>${t.spot.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+    <h3>Why it works</h3><p>${esc(t.why)}</p>
+    ${s ? `<p class="muted">Your record: ${s.ok}/${s.n} solved (${Math.round((s.ok / s.n) * 100)}%), average ${fmtMs(s.ms / s.n)}.</p>` : ''}
+    <h3>Practice</h3><div class="row gap wrap">${bands.map((b) => `<a class="btn ${b === myBand ? 'primary' : ''}" href="#/set/${b}/${k}">Level ${b}</a>`).join('')}
+    <a class="btn ghost" href="#/exam/${k}">Take the exam</a></div></div>`;
+}
+
+// ---------------------------------------------------------------- stats
+function viewStats() {
+  const st = S.get();
+  const h = st.history;
+  const rated = h.filter((x) => x.d !== undefined);
+  const pts = rated.slice(-300).map((x) => x.r);
+  let chart = '<p class="muted">Solve some puzzles to see your rating chart.</p>';
+  if (pts.length > 1) {
+    const min = Math.min(...pts) - 20, max = Math.max(...pts) + 20, W = 600, H = 180;
+    const xy = pts.map((r, i) => `${(i / (pts.length - 1)) * W},${H - ((r - min) / (max - min)) * H}`).join(' ');
+    chart = `<svg class="chart" viewBox="0 0 ${W} ${H + 20}" preserveAspectRatio="none"><polyline points="${xy}" fill="none" stroke="var(--accent)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+      <text x="4" y="14" class="ct">${max}</text><text x="4" y="${H - 4}" class="ct">${min}</text></svg>`;
+  }
+  const ts = S.themeStats();
+  const rows = Object.entries(ts).filter(([k]) => THEMES[k] && THEMES[k].group).sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n);
+  const byBand = {};
+  for (const x of h) { const o = (byBand[x.band] = byBand[x.band] || { n: 0, ok: 0, ms: 0 }); o.n++; o.ok += x.s === 1 ? 1 : 0; o.ms += x.ms || 0; }
+  const solved = h.filter((x) => x.s === 1).length;
+  const time = h.reduce((a, x) => a + (x.ms || 0), 0);
+  app.innerHTML = `
+    <div class="card"><h2>📈 Your progress</h2>
+      <div class="kpis"><div><div class="big">${st.rating}</div><div class="small muted">rating (±${Math.round(st.rd)})</div></div>
+      <div><div class="big">${h.length}</div><div class="small muted">puzzles</div></div>
+      <div><div class="big">${h.length ? Math.round((solved / h.length) * 100) : 0}%</div><div class="small muted">solved clean</div></div>
+      <div><div class="big">${Math.round(time / 60000)}</div><div class="small muted">minutes</div></div></div>
+      ${chart}</div>
+    <div class="card"><h3>By theme <span class="muted small">(weakest first)</span></h3>
+      ${rows.length ? `<table class="tbl"><tr><th>Theme</th><th>Solved</th><th>Accuracy</th><th>Avg time</th><th></th></tr>${rows.map(([k, v]) =>
+        `<tr><td><a href="#/learn/${k}">${esc(themeName(k))}</a></td><td>${v.ok}/${v.n}</td><td><div class="bar"><div style="width:${(v.ok / v.n) * 100}%"></div></div></td><td>${fmtMs(v.ms / v.n)}</td><td><a href="#/set/${bandOf(st.rating)}/${k}">train</a></td></tr>`).join('')}</table>`
+      : '<p class="muted">No data yet.</p>'}</div>
+    <div class="card"><h3>By level</h3>${Object.keys(byBand).length ? `<table class="tbl"><tr><th>Level</th><th>Solved</th><th>Accuracy</th><th>Avg time</th></tr>${Object.entries(byBand).sort((a, b) => a[0] - b[0]).map(([b, v]) =>
+      `<tr><td>${b}</td><td>${v.ok}/${v.n}</td><td>${Math.round((v.ok / v.n) * 100)}%</td><td>${fmtMs(v.ms / v.n)}</td></tr>`).join('')}</table>` : '<p class="muted">No data yet.</p>'}</div>
+    <div class="card"><h3>Tests</h3>${st.tests.length ? st.tests.map((t) => `<div>${new Date(t.t).toLocaleDateString()} — placement <b>${t.rating}</b> (${t.ok}/${t.n})</div>`).join('') : '<p class="muted">No tests yet.</p>'}
+      <p class="small">Rush best: 3 min ${st.rushBest['3'] || 0} · 5 min ${st.rushBest['5'] || 0} · survival ${st.rushBest.survival || 0}</p></div>
+    <div class="card"><h3>Recent puzzles</h3><div class="chips">${h.slice(-40).reverse().map((x) => `<a class="chip ${x.s === 1 ? 'ok' : x.s > 0 ? 'half' : 'bad'}" href="#/p/${x.band}/${x.id}">${x.pr}</a>`).join('')}</div></div>`;
+}
+
+function viewSettings() {
+  const st = S.get(), s = st.settings;
+  app.innerHTML = `<div class="card"><h2>⚙ Settings</h2>
+    <label class="set"><input type="checkbox" id="s-sound" ${s.sound ? 'checked' : ''}> Sounds</label>
+    <label class="set"><input type="checkbox" id="s-anim" ${s.anim ? 'checked' : ''}> Animate moves</label>
+    <label class="set"><input type="checkbox" id="s-coords" ${s.coords ? 'checked' : ''}> Board coordinates</label>
+    <label class="set"><input type="checkbox" id="s-next" ${s.autoNext ? 'checked' : ''}> Go to next puzzle automatically after solving (theme sets)</label>
+    <label class="set">Board colours <select id="s-theme">${['green', 'brown', 'blue', 'grey'].map((t) => `<option ${t === s.boardTheme ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label class="set">Daily goal <input type="number" id="s-goal" min="5" max="200" value="${s.dailyGoal}"> puzzles</label>
+    <label class="set">My rating <input type="number" id="s-rating" min="400" max="3000" value="${st.rating}"> <span class="small muted">(set it if you know it, e.g. from your Lichess puzzle rating)</span></label>
+    </div>
+    <div class="card"><h3>Your data</h3><p class="small muted">Progress is saved only in this browser. Export it to back it up or move it to another device.</p>
+      <div class="row gap wrap"><button class="btn" id="exp">⬇ Export progress</button><label class="btn">⬆ Import<input type="file" id="imp" accept=".json" hidden></label><button class="btn danger" id="rst">Reset everything</button></div></div>
+    <div class="card"><h3>Offline</h3><p id="off-status" class="small">Checking…</p>
+      <p class="small muted">On a phone: open the menu of your browser and choose "Add to Home screen" / "Install app" to use it like an app, also without internet.</p></div>
+    <div class="card small muted">Puzzles: <a href="https://database.lichess.org/#puzzles" target="_blank" rel="noopener">Lichess puzzle database</a> (CC0). Pieces: Cburnett (CC BY-SA 3.0). Move logic: chess.js (BSD-2).</div>`;
+  const upd = () => {
+    s.sound = $('#s-sound').checked; s.anim = $('#s-anim').checked; s.coords = $('#s-coords').checked; s.autoNext = $('#s-next').checked;
+    s.boardTheme = $('#s-theme').value; s.dailyGoal = Math.max(5, +$('#s-goal').value || 20);
+    const r = +$('#s-rating').value;
+    if (r >= 400 && r <= 3000 && r !== st.rating) { st.rating = r; st.rd = Math.min(st.rd, 150); }
+    document.documentElement.dataset.board = s.boardTheme;
+    S.save();
+  };
+  app.querySelectorAll('input,select').forEach((i) => i.addEventListener('change', upd));
+  $('#exp').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([S.exportJSON()], { type: 'application/json' }));
+    a.download = `chess-puzzles-progress-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+  };
+  $('#imp').onchange = async (e) => {
+    try { S.importJSON(await e.target.files[0].text()); alert('Progress imported.'); viewSettings(); } catch { alert('This file is not a valid progress export.'); }
+  };
+  $('#rst').onclick = () => { if (confirm('Delete all your progress, rating and history?')) { S.reset(); nav('#/'); } };
+  offlineStatus().then((t) => { const el = $('#off-status'); if (el) el.textContent = t; });
+}
+
+async function offlineStatus() {
+  if (!('serviceWorker' in navigator)) return 'Your browser does not support offline mode.';
+  if (!navigator.serviceWorker.controller) return 'Offline mode is being prepared — reload the page once.';
+  const keys = await caches.keys();
+  let n = 0;
+  for (const k of keys) n += (await (await caches.open(k)).keys()).length;
+  return `✅ Ready offline: ${n} files saved on this device (all puzzles included).`;
+}
+
+// ---------------------------------------------------------------- boot
+document.documentElement.dataset.board = S.get().settings.boardTheme;
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+route();
