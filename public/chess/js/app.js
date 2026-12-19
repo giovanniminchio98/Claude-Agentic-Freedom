@@ -276,7 +276,33 @@ class Runner {
     this.an = { chess: c, startLen: c.history().length, floor: 1, auto: true, elo: S.get().settings.engineElo || 0, lines: [], tok: null };
     this.anShow();
     this.setState('analysis');
-    this.anThink();
+    this.anContinue();
+  }
+
+  // Vs PC: if it's the computer's turn it moves now; then the engine analyses the position
+  async anContinue() {
+    await this.anPcMove();
+    if (this.an) this.anThink();
+  }
+
+  async anPcMove() {
+    const an = this.an;
+    if (!an || !an.auto) return;
+    const c = an.chess;
+    if (c.isGameOver() || c.turn() === this.solver) return;
+    an.busy = true;
+    this.board.setMovable(null);
+    const tok = (an.tok = Symbol());
+    this.renderAn('Computer is thinking…');
+    const res = await analyse(c.fen(), { movetime: 700, elo: an.elo || undefined });
+    if (this.an !== an || tok !== an.tok) return;
+    an.busy = false;
+    if (!res || !res.bestmove || res.bestmove === '(none)') { this.anShow(); return; }
+    const u = res.bestmove;
+    const m2 = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+    (m2.captured ? SND.capture : SND.move)(false);
+    this.anShow({ from: m2.from, to: m2.to });
+    this.renderMoves();
   }
 
   exitAnalysis() {
@@ -284,7 +310,7 @@ class Runner {
     stopEngine();
     this.board.setMovable(null);
     this.setState(this.result && this.result.ok ? 'solved' : 'failed');
-    if (this.lesson) this.showStep(this.viewIdx);
+    if (this.lesson) this.showStep(this.p.moves.length - 1); // back to the puzzle's last move
   }
 
   anShow(animate) {
@@ -293,7 +319,8 @@ class Runner {
     const last = c.history({ verbose: true }).slice(-1)[0];
     this.board.setPosition(c.board(), { lastMove: last ? [last.from, last.to] : null, check: kingInCheck(c), animate });
     this.board.setArrows([]); this.board.setMarks({});
-    this.board.setMovable(c.isGameOver() ? null : c.turn(), dests(c));
+    const canMove = !c.isGameOver() && !this.an.busy && (!this.an.auto || c.turn() === this.solver);
+    this.board.setMovable(canMove ? c.turn() : null, dests(c));
   }
 
   async anMove(from, to, promo) {
@@ -304,20 +331,9 @@ class Runner {
     (mv.captured ? SND.capture : SND.move)(true);
     this.anShow({ from: mv.from, to: mv.to });
     this.renderMoves();
-    if (an.auto && !c.isGameOver() && c.turn() !== this.solver) {
-      an.busy = true;
-      this.board.setMovable(null);
-      const tok = (an.tok = Symbol());
-      this.renderAn('Computer is thinking…');
-      const res = await analyse(c.fen(), { movetime: 700, elo: an.elo || undefined });
-      an.busy = false;
-      if (this.an !== an || tok !== an.tok || !res || !res.bestmove || res.bestmove === '(none)') { if (this.an === an) this.anShow(); return; }
-      const u = res.bestmove;
-      const m2 = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
-      (m2.captured ? SND.capture : SND.move)(false);
-      this.anShow({ from: m2.from, to: m2.to });
-    }
-    this.anThink();
+    const tok = Symbol(); an.moveTok = tok;
+    await this.anPcMove();
+    if (this.an === an && an.moveTok === tok && !an.busy) this.anThink();
   }
 
   // steps back one move at a time, also through the puzzle's own moves, down to where the puzzle started.
@@ -328,13 +344,14 @@ class Runner {
     if (an.busy) { an.tok = Symbol(); an.busy = false; stopEngine(); } // cancel the computer's pending reply
     const c = an.chess;
     const len = c.history().length;
-    if (len <= an.floor) return this.renderAn('Start of the puzzle');
-    let n = 1;
-    if (an.auto && c.turn() === this.solver && len - an.floor >= 2) n = 2;
-    for (let i = 0; i < n && c.history().length > an.floor; i++) c.undo();
+    if (len <= an.floor) { this.anShow(); return this.renderAn('Start of the puzzle'); }
+    c.undo();
+    // against the computer, keep going back until it is your turn (your move + its reply)
+    if (an.auto) while (c.turn() !== this.solver && c.history().length > an.floor) c.undo();
     SND.move(true);
     this.anShow();
-    this.anThink();
+    this.renderMoves();
+    this.anContinue();
   }
 
   anThink() {
@@ -625,7 +642,10 @@ class Runner {
       if (act === 'an-exit') this.exitAnalysis();
       if (act === 'an-undo') this.anUndo();
       if (act === 'an-reset') this.enterAnalysis();
-      if (act === 'an-auto') { this.an.auto = !this.an.auto; this.setState('analysis'); }
+      if (act === 'an-auto') {
+        if (this.an.busy) { this.an.tok = Symbol(); this.an.busy = false; stopEngine(); }
+        this.an.auto = !this.an.auto; this.setState('analysis'); this.anShow(); this.anContinue();
+      }
       if (act === 'an-best') {
         const l = this.an.lines[0];
         if (l) this.board.setArrows([{ from: l.pv[0].slice(0, 2), to: l.pv[0].slice(2, 4), color: 'g' }]);
