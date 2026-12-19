@@ -273,7 +273,7 @@ class Runner {
     const c = new Chess(this.p.fen);
     const upto = this.lesson ? this.viewIdx : this.ply - 1;
     for (let k = 0; k <= upto; k++) { const u = this.p.moves[k]; c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); }
-    this.an = { chess: c, startLen: c.history().length, auto: true, elo: S.get().settings.engineElo || 0, lines: [], tok: null };
+    this.an = { chess: c, startLen: c.history().length, floor: 1, auto: true, elo: S.get().settings.engineElo || 0, lines: [], tok: null };
     this.anShow();
     this.setState('analysis');
     this.anThink();
@@ -319,12 +319,18 @@ class Runner {
     this.anThink();
   }
 
+  // steps back one move at a time, also through the puzzle's own moves, down to where the puzzle started.
+  // Playing against the computer, it takes back your move and its reply together.
   anUndo() {
-    const an = this.an, c = an.chess;
+    const an = this.an;
     if (!an || an.busy) return;
+    const c = an.chess;
+    const len = c.history().length;
+    if (len <= an.floor) return this.renderAn('Start of the puzzle');
     let n = 1;
-    if (an.auto && c.turn() === this.solver && c.history().length - an.startLen >= 2) n = 2; // take back your move + the computer's reply
-    for (let i = 0; i < n && c.history().length > an.startLen; i++) c.undo();
+    if (an.auto && c.turn() === this.solver && len - an.floor >= 2) n = 2;
+    for (let i = 0; i < n && c.history().length > an.floor; i++) c.undo();
+    SND.move(true);
     this.anShow();
     this.anThink();
   }
@@ -490,8 +496,13 @@ class Runner {
   renderMoves() {
     const el = $('.moves', this.el);
     if (this.an) {
-      const h = this.an.chess.history({ verbose: true }).slice(this.an.startLen);
-      el.innerHTML = '<div class="mv opp">analysis</div>' + h.map((m) => `<div class="mv ${m.color === this.solver ? 'me' : 'opp'}">${esc(m.san)}</div>`).join('');
+      const h = this.an.chess.history({ verbose: true });
+      el.innerHTML = h.map((m, i) => {
+        const num = m.before.split(' ')[5];
+        const label = m.color === 'w' ? `${num}. ${m.san}` : `${num}… ${m.san}`;
+        const extra = i >= this.an.startLen ? ' an' : '';
+        return `<div class="mv ${m.color === this.solver ? 'me' : 'opp'}${extra}">${esc(label)}</div>`;
+      }).join('');
       el.scrollTop = el.scrollHeight;
       return;
     }
