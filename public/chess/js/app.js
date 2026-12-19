@@ -303,6 +303,7 @@ class Runner {
     try { mv = c.move({ from, to, promotion: promo || 'q' }); } catch { return; }
     (mv.captured ? SND.capture : SND.move)(true);
     this.anShow({ from: mv.from, to: mv.to });
+    this.renderMoves();
     if (an.auto && !c.isGameOver() && c.turn() !== this.solver) {
       an.busy = true;
       this.board.setMovable(null);
@@ -323,7 +324,8 @@ class Runner {
   // Playing against the computer, it takes back your move and its reply together.
   anUndo() {
     const an = this.an;
-    if (!an || an.busy) return;
+    if (!an) return;
+    if (an.busy) { an.tok = Symbol(); an.busy = false; stopEngine(); } // cancel the computer's pending reply
     const c = an.chess;
     const len = c.history().length;
     if (len <= an.floor) return this.renderAn('Start of the puzzle');
