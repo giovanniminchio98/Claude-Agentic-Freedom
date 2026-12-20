@@ -5,7 +5,8 @@ import { explainLine, explainMove, NAME } from './explain.js';
 import * as S from './store.js';
 import { makeSounds, unlock as unlockAudio, audioStatus } from './sound.js';
 import { startEngine, analyse, stopEngine, scoreFor, verdict, engineAvailable } from './engine.js';
-import { viewCoachSetup, CoachGame } from './coach.js';
+import { viewCoachSetup, CoachGame, winPct } from './coach.js';
+import { viewSparSetup, SparGame, playTabs, WEAK } from './sparring.js';
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -14,7 +15,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const bandOf = (r) => Math.max(800, Math.min(2400, Math.round(r / 100) * 100));
-const themeName = (k) => (THEMES[k] ? THEMES[k].name : k);
+const themeName = (k) => (k === 'myGame' ? 'From my games' : THEMES[k] ? THEMES[k].name : k);
 const levelName = (b) => b < 1000 ? 'Beginner' : b < 1300 ? 'Novice' : b < 1600 ? 'Intermediate' : b < 1900 ? 'Advanced' : b < 2200 ? 'Expert' : 'Master';
 
 S.load();
@@ -25,7 +26,12 @@ async function loadIndex() {
   if (!DATA.index) DATA.index = await (await fetch('data/index.json')).json();
   return DATA.index;
 }
+function myPuzzleList() {
+  return Object.entries(S.get().myPuzzles || {}).map(([id, x]) => ({ id, fen: x.fen, moves: x.moves.split(' '), rating: x.rating, themes: x.themes,
+    band: 'my', my: true, wBest: x.wBest, played: x.played, cls: x.cls, weak: x.weak, t: x.t }));
+}
 async function loadBand(b) {
+  if (b === 'my') { const list = myPuzzleList(); return { list, byId: Object.fromEntries(list.map((p) => [p.id, p])), byTheme: {} }; }
   if (!DATA.bands[b]) {
     const d = await (await fetch(`data/b${b}.json`)).json();
     d.list = d.puzzles.map(([id, fen, moves, rating, themes]) => ({ id, fen, moves: moves.split(' '), rating, themes, band: b }));
@@ -148,7 +154,7 @@ class Runner {
     this.hidePop();
     const side = this.solver === 'w' ? 'White' : 'Black';
     $('.turn-dot', this.el).className = 'turn-dot ' + this.solver;
-    $('.goal-text', this.el).textContent = goalOf(p.themes, side);
+    $('.goal-text', this.el).textContent = p.my ? `From your game: find the better move (${side} to play)` : goalOf(p.themes, side);
     $('.pr', this.el).textContent = this.opts.hideThemes ? '' : `★ ${p.rating}`;
     this.setState('wait');
     await sleep(this.opts.quick ? 350 : 650);
@@ -158,6 +164,19 @@ class Runner {
     this.t0 = Date.now();
     this.enable();
     this.setState('think');
+  }
+
+  // puzzles from your own games: another move that is as good as the solution also counts
+  async goodAlternative(after, tok) {
+    this.busy = true;
+    this.board.setMovable(null);
+    const r = await analyse(after.fen(), { depth: 12, movetime: 1500 });
+    this.busy = false;
+    if (tok !== this.token) return false;
+    if (!r || !r.lines[0]) { this.enable(); return false; }
+    const ok = winPct(scoreFor(r.lines[0].score, after.turn(), this.solver).val) >= (this.p.wBest || 0) - 5;
+    if (!ok) this.enable();
+    return ok;
   }
 
   // plays a UCI move on the board; who = 'opp' | 'me' | 'bad'
@@ -183,6 +202,14 @@ class Runner {
     try { mv = test.move({ from, to, promotion: promo || 'q' }); } catch { return; }
     if (!promo && mv.promotion) uci += mv.promotion;
     const altMate = test.isCheckmate();
+    if (uci !== expected && !altMate && this.p.my && engineAvailable() && !this.opts.quick && await this.goodAlternative(test, tok)) {
+      if (tok !== this.token) return;
+      this.playMove(uci, 'me');
+      this.board.setMarks({}); this.board.setArrows([]);
+      this.ply++;
+      return this.finish(true);
+    }
+    if (tok !== this.token) return;
     if (uci === expected || altMate) {
       this.playMove(uci, 'me');
       this.board.setMarks({}); this.board.setArrows([]);
@@ -439,7 +466,7 @@ class Runner {
     this.recorded = true;
     const p = this.p;
     this.ratingDiff = S.record({ id: p.id, band: p.band, theme: this.opts.theme, themes: p.themes, pr: p.rating, s,
-      ms: Date.now() - (this.t0 || Date.now()), mode: this.opts.mode, rated: this.opts.rated && !S.get().attempts[p.id] });
+      ms: Date.now() - (this.t0 || Date.now()), mode: p.my ? 'mine' : this.opts.mode, rated: this.opts.rated && !p.my && !S.get().attempts[p.id] });
     if (this.opts.onRecord) this.opts.onRecord(s);
   }
 
@@ -453,6 +480,13 @@ class Runner {
     this.result = { ok: solved, s: this.failed ? 0 : s, ms: Date.now() - this.t0 };
     if (!this.opts.quick) {
       this.lesson = explainLine(this.p.fen, this.p.moves);
+      if (this.p.my && this.lesson.steps[0]) {
+        const pre = new Chess(this.p.fen); pre.move({ from: this.p.moves[0].slice(0, 2), to: this.p.moves[0].slice(2, 4), promotion: this.p.moves[0][4] });
+        let played = '';
+        try { played = pre.move({ from: this.p.played.slice(0, 2), to: this.p.played.slice(2, 4), promotion: this.p.played[4] }).san; } catch { /* */ }
+        this.lesson.steps[0].text = `From your sparring game. Here you played ${played}${this.p.cls ? ` (a ${this.p.cls})` : ''}${this.p.weak && WEAK[this.p.weak] ? ` — ${WEAK[this.p.weak][0].toLowerCase()}` : ''}.`;
+        this.lesson.summary = this.p.weak && WEAK[this.p.weak] ? `Lesson: ${WEAK[this.p.weak][1]}` : 'Lesson: before every move, check what your opponent threatens and what you can attack.';
+      }
       this.viewIdx = this.p.moves.length - 1;
     }
     this.setState(solved ? 'solved' : 'failed');
@@ -716,7 +750,8 @@ async function route() {
   const [r, a, b, c] = parts;
   if (['set', 'smart', 'review'].includes(r)) localStorage.setItem(LAST_KEY, location.hash);
   updateResume(r);
-  document.querySelectorAll('.nav a').forEach((x) => x.classList.toggle('on', (x.getAttribute('href') || '').replace('#/', '') === (r || '')));
+  const navKey = r === 'spar' ? 'coach' : r === 'mine' || r === 'review' ? '' : r || '';
+  document.querySelectorAll('.nav a').forEach((x) => x.classList.toggle('on', (x.getAttribute('href') || '').replace('#/', '') === navKey));
   window.scrollTo(0, 0);
   try {
     if (!r) return await viewHome();
@@ -732,9 +767,14 @@ async function route() {
     if (r === 'review') return await viewReview();
     if (r === 'learn') return a ? viewTheme(a) : viewLearn();
     if (r === 'stats') return viewStats();
-    if (r === 'coach') {
-      if (a !== 'play') return viewCoachSetup(app);
-      const game = new CoachGame(app, { SND, applyBoardSettings });
+    if (r === 'mine') return await viewMine();
+    if (r === 'coach' || r === 'spar') {
+      if (a !== 'play') {
+        if (r === 'spar') return viewSparSetup(app);
+        viewCoachSetup(app);
+        return app.insertAdjacentHTML('afterbegin', playTabs('coach'));
+      }
+      const game = new (r === 'spar' ? SparGame : CoachGame)(app, { SND, applyBoardSettings });
       current = game;
       document.onkeydown = (e) => game.key(e);
       return;
@@ -780,7 +820,8 @@ async function viewHome() {
       <div class="card">
         <a class="btn primary block" href="#/smart">▶ Smart training <span class="small">— puzzles at your level, focused on your weak spots</span></a>
         <a class="btn block" href="#/levels">📚 Train by level & theme <span class="small">— 800 → 2400</span></a>
-        <a class="btn block" href="#/coach">🤖 Play a game with a coach <span class="small">— it stops you when you blunder</span></a>
+        <a class="btn block" href="#/spar">🥊 Sparring <span class="small">— real games vs a bot that follows your level (${S.spar().level != null ? S.spar().level : 'new'})</span></a>
+        <a class="btn block" href="#/coach">🤖 Play with a coach <span class="small">— it stops you when you blunder</span></a>
         <a class="btn block" href="#/test">🎯 Test my skills <span class="small">— placement test, timed rush, exams</span></a>
         <a class="btn block" href="#/review">🔁 Review mistakes <span class="small">${due ? `— <b>${due}</b> due today` : '— nothing due'}</span></a>
       </div>
@@ -892,7 +933,8 @@ async function weightedTheme(band) {
   const w = keys.map((k) => {
     const s = stats[k];
     const acc = s && s.n >= 3 ? s.ok / s.n : 0.6;
-    return Math.max(0.15, 1.2 - acc) * (k === 'endgame' || k === 'oneMove' ? 0.5 : 1);
+    const fromGames = 1 + Math.min(1.5, ((S.get().spar && S.get().spar.weakThemes[k]) || 0) / 4); // weaknesses seen in your sparring games
+    return Math.max(0.15, 1.2 - acc) * (k === 'endgame' || k === 'oneMove' ? 0.5 : 1) * fromGames;
   });
   let r = Math.random() * w.reduce((a, x) => a + x, 0);
   for (let i = 0; i < keys.length; i++) { r -= w[i]; if (r <= 0) return keys[i]; }
@@ -932,6 +974,27 @@ async function viewSmart() {
   current = runner;
   document.onkeydown = (e) => runner.key(e);
   go(true);
+}
+
+// ---------------------------------------------------------------- puzzles from your own games
+async function viewMine() {
+  const list = myPuzzleList().sort((a, b) => b.t - a.t);
+  if (!list.length) {
+    app.innerHTML = '<div class="card"><h2>🧩 Puzzles from your games</h2><p>None yet. Every mistake you make in a sparring game is saved here as a puzzle.</p><a class="btn primary" href="#/spar">🥊 Play a sparring game</a></div>';
+    return;
+  }
+  app.innerHTML = `<div class="card slim"><b>🧩 Puzzles from your games</b> · <span id="mine-n">1</span>/${list.length} · <span class="muted small">newest first · any move as good as the best one also counts</span></div><div id="runner"></div>`;
+  let i = 0;
+  const go = () => {
+    if (i >= list.length) { app.innerHTML = '<div class="card"><h2>Done ✅</h2><p>You went through all the positions from your games.</p><a class="btn primary" href="#/spar">🥊 Sparring</a></div>'; return; }
+    $('#mine-n').textContent = i + 1;
+    runner.opts.theme = 'myGame';
+    runner.start(list[i++]);
+  };
+  const runner = new Runner($('#runner'), { mode: 'mine', rated: false, onNext: go });
+  current = runner;
+  document.onkeydown = (e) => runner.key(e);
+  go();
 }
 
 // ---------------------------------------------------------------- review (spaced repetition)
@@ -1198,14 +1261,17 @@ function viewStats() {
   const gBl = cg.length ? (cg.reduce((a, x) => a + x.n.blunder, 0) / cg.length).toFixed(1) : '0';
   // one timeline with both: 🧩 puzzle / ♟ game, and how each changed its rating
   const lvl = (e) => (e ? e : 'Max');
-  const act = [...h.slice(-40).map((x) => ({ t: x.t, kind: 'p', x })), ...cg.slice(-40).map((x) => ({ t: x.t, kind: 'g', x }))].sort((a, b) => b.t - a.t).slice(0, 40);
-  const actRows = act.map(({ kind, x }) => kind === 'p'
-    ? `<tr><td>🧩 Puzzle</td><td><a href="#/p/${x.band}/${x.id}">${x.pr}</a> · ${esc(themeName(x.theme))}</td><td class="${x.s === 1 ? 'up' : x.s > 0 ? '' : 'down'}">${x.s === 1 ? 'Solved' : x.s > 0 ? 'With hint' : 'Missed'}</td><td>${x.d ? `${x.r} <span class="${x.d > 0 ? 'up' : 'down'}">${x.d > 0 ? '+' : ''}${x.d}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
+  const sp = S.spar();
+  const act = [...h.slice(-40).map((x) => ({ t: x.t, kind: 'p', x })), ...cg.slice(-40).map((x) => ({ t: x.t, kind: 'g', x })), ...sp.games.slice(-40).map((x) => ({ t: x.t, kind: 's', x }))].sort((a, b) => b.t - a.t).slice(0, 40);
+  const actRows = act.map(({ kind, x }) => kind === 's'
+    ? `<tr><td>🥊 Sparring</td><td>vs bot ${x.level} ${x.color === 'w' ? '♔' : '♚'} · ${x.acc}%</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'down' : ''}">${x.res === 'win' ? 'Won' : x.res === 'loss' ? 'Lost' : 'Draw'}</td><td><span class="muted">unrated</span> · bot → ${x.next}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
+    : kind === 'p'
+    ? `<tr><td>🧩 ${x.band === 'my' ? 'My game puzzle' : 'Puzzle'}</td><td><a href="#/p/${x.band}/${x.id}">${x.pr}</a> · ${esc(themeName(x.theme))}</td><td class="${x.s === 1 ? 'up' : x.s > 0 ? '' : 'down'}">${x.s === 1 ? 'Solved' : x.s > 0 ? 'With hint' : 'Missed'}</td><td>${x.d ? `${x.r} <span class="${x.d > 0 ? 'up' : 'down'}">${x.d > 0 ? '+' : ''}${x.d}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
     : `<tr><td>♟ Game</td><td>vs ${lvl(x.elo)} ${x.color === 'w' ? '♔' : '♚'} · ${x.acc}%</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'down' : ''}">${x.res === 'win' ? 'Won' : x.res === 'loss' ? 'Lost' : 'Draw'}</td><td>${x.r != null && x.rated !== false ? `${x.r} <span class="${x.d > 0 ? 'up' : x.d < 0 ? 'down' : 'muted'}">${x.d > 0 ? '+' : ''}${x.d || 0}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`).join('');
   const ts = S.themeStats();
   const rows = Object.entries(ts).filter(([k]) => THEMES[k] && THEMES[k].group).sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n);
   const byBand = {};
-  for (const x of h) { const o = (byBand[x.band] = byBand[x.band] || { n: 0, ok: 0, ms: 0 }); o.n++; o.ok += x.s === 1 ? 1 : 0; o.ms += x.ms || 0; }
+  for (const x of h) { if (x.band === 'my') continue; const o = (byBand[x.band] = byBand[x.band] || { n: 0, ok: 0, ms: 0 }); o.n++; o.ok += x.s === 1 ? 1 : 0; o.ms += x.ms || 0; }
   const solved = h.filter((x) => x.s === 1).length;
   const time = h.reduce((a, x) => a + (x.ms || 0), 0);
   app.innerHTML = `
@@ -1223,7 +1289,14 @@ function viewStats() {
       <div><div class="big">${gAcc}%</div><div class="small muted">avg accuracy</div></div>
       <div><div class="big">${gBl}</div><div class="small muted">blunders / game</div></div></div>
       ${lineChart(gpts, 'Play a game with the coach to see your game rating chart.', '#5b84c4')}
-      <a class="btn" href="#/coach">🤖 Play a game</a></div>
+      <a class="btn" href="#/coach">🤖 Play a game</a>
+      <h3>🥊 Sparring bot <span class="muted small">(adapts to you, doesn't change your ratings)</span></h3>
+      <div class="kpis"><div><div class="big">${sp.level != null ? sp.level : '—'}</div><div class="small muted">bot level now</div></div>
+      <div><div class="big">${sp.games.length}</div><div class="small muted">games · ${sp.games.filter((g) => g.res === 'win').length}W ${sp.games.filter((g) => g.res === 'draw').length}D ${sp.games.filter((g) => g.res === 'loss').length}L</div></div>
+      <div><div class="big">${sp.quiz.n ? Math.round((sp.quiz.ok / sp.quiz.n) * 100) : 0}%</div><div class="small muted">threat checks right</div></div>
+      <div><div class="big">${sp.opp.n ? Math.round((sp.opp.found / sp.opp.n) * 100) : 0}%</div><div class="small muted">chances found</div></div></div>
+      ${lineChart([...sp.games.map((g) => g.level), ...(sp.level != null ? [sp.level] : [])], 'Play sparring games to see your bot level evolve.', '#e0a64a')}
+      <a class="btn" href="#/spar">🥊 Sparring: level & weakness profile</a></div>
     <div class="card"><h3>History <span class="muted small">(🧩 puzzle / ♟ game — and how each changed that rating)</span></h3>
       ${actRows ? `<div class="tbl-wrap"><table class="tbl">${actRows}</table></div>` : '<p class="muted">Nothing yet.</p>'}</div>
     <div class="card"><h3>By theme <span class="muted small">(weakest first)</span></h3>

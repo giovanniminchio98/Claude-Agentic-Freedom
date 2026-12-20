@@ -15,7 +15,12 @@ const DEFAULT = () => ({
   grating: null, // starts from your puzzle rating at the first game
   grd: 250,
   coachGames: [], // {t, elo, color, res, reason, acc, n, moves, r, d}
+  // sparring: the bot's level adapts to you; it does not change your ratings
+  spar: null,
+  myPuzzles: {}, // id -> {fen, moves, themes, rating, t, wBest, played, cls, src}
 });
+const SPAR = () => ({ level: null, games: [], quiz: { n: 0, ok: 0 }, opp: { n: 0, found: 0 }, weak: {}, weakThemes: {} });
+export function spar() { if (!state.spar) state.spar = SPAR(); return state.spar; }
 
 let state;
 export function load() {
@@ -23,6 +28,8 @@ export function load() {
   catch { state = DEFAULT(); }
   state.settings = { ...DEFAULT().settings, ...state.settings };
   if (!Array.isArray(state.coachGames)) state.coachGames = [];
+  if (state.spar) state.spar = { ...SPAR(), ...state.spar };
+  if (!state.myPuzzles) state.myPuzzles = {};
   return state;
 }
 export function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage full */ } }

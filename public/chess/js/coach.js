@@ -9,7 +9,7 @@ import * as S from './store.js';
 import { analyse, stopEngine, startEngine, scoreFor, verdict, engineAvailable } from './engine.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const GAME_KEY = 'chesspuzzles.coach';
 
@@ -18,26 +18,26 @@ export const LEVELS = [
   [1800, 'Advanced'], [2000, 'Expert'], [2200, 'Candidate master'], [0, 'Full strength'],
 ];
 export const MAX_ELO = 2700; // rough strength of the full-strength setting on this device
-const levelLabel = (elo) => (elo ? `${elo}` : 'Max');
+export const levelLabel = (elo) => (elo ? `${elo}` : 'Max');
 const STRICT = {
   blunder: ['Blunders only', 'Stops only on big mistakes that lose material or the game.'],
   normal: ['Mistakes & blunders', 'Recommended. Stops on clear mistakes; small inaccuracies get a short note.'],
   strict: ['Strict', 'Also stops on inaccuracies — moves that waste time or make your position a bit worse.'],
 };
 // thresholds on the drop of your winning chances (0–100%) caused by your move
-const CLS = [
+export const CLS = [
   ['blunder', 20, '??', 'Blunder'],
   ['mistake', 10, '?', 'Mistake'],
   ['inaccuracy', 5, '?!', 'Inaccuracy'],
 ];
-const RANK = { best: 0, good: 0, inaccuracy: 1, mistake: 2, blunder: 3 };
+export const RANK = { best: 0, good: 0, inaccuracy: 1, mistake: 2, blunder: 3 };
 const PAUSE_AT = { blunder: 3, normal: 2, strict: 1 };
 
 // winning chances (0–100) for a score in centipawns (mate scores come as ±10000)
-const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-2000, Math.min(2000, cp)))) - 1);
-const moveAcc = (drop) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669));
+export const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-2000, Math.min(2000, cp)))) - 1);
+export const moveAcc = (drop) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669));
 
-function dests(chess) {
+export function dests(chess) {
   const m = new Map();
   for (const mv of chess.moves({ verbose: true })) {
     if (!m.has(mv.from)) m.set(mv.from, []);
@@ -45,20 +45,20 @@ function dests(chess) {
   }
   return m;
 }
-function kingInCheck(chess) {
+export function kingInCheck(chess) {
   if (!chess.inCheck()) return null;
   for (const row of chess.board()) for (const c of row) if (c && c.type === 'k' && c.color === chess.turn()) return c.square;
   return null;
 }
-const uciOf = (m) => m.from + m.to + (m.promotion || '');
-const mvArgs = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
-function sanLabel(fen, u) {
+export const uciOf = (m) => m.from + m.to + (m.promotion || '');
+export const mvArgs = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+export function sanLabel(fen, u) {
   const c = new Chess(fen);
   const num = c.moveNumber(), w = c.turn() === 'w';
   const mv = c.move(mvArgs(u));
   return `${num}${w ? '.' : '…'} ${mv.san}`;
 }
-function pvSan(fen, pv, n = 6) {
+export function pvSan(fen, pv, n = 6) {
   const c = new Chess(fen);
   const out = [];
   for (const u of pv.slice(0, n)) {
@@ -70,14 +70,28 @@ function pvSan(fen, pv, n = 6) {
   return out.join(' ');
 }
 // puzzle commentary reused for games: drop the puzzle-only sentence
-const clean = (t) => (t || '').replace('A quiet move: no check, no capture, but it prepares a threat the opponent cannot meet.', '').trim();
+export const clean = (t) => (t || '').replace('A quiet move: no check, no capture, but it prepares a threat the opponent cannot meet.', '').trim();
 // commentary of the OPPONENT's tactic, told to you
-const toYou = (t) => clean(t).replace(/The opponent can't save everything\./g, "You can't save everything.")
+export const toYou = (t) => clean(t).replace(/The opponent can't save everything\./g, "You can't save everything.")
   .replace(/the opponent must deal with it first/g, 'you must deal with it first').replace(/the opponent has no legal move/g, 'you have no legal move');
 
+// weak computer levels (below Stockfish's own minimum): [search depth, candidate moves, how much worse (cp) a candidate may be, chance of a random move]
+const ANCHORS = [[600, [1, 5, 450, 0.18]], [800, [2, 5, 350, 0.12]], [1000, [3, 4, 220, 0.06]], [1200, [5, 3, 120, 0.025]], [1400, [6, 2, 80, 0.01]]];
+function botParams(elo) {
+  if (elo <= ANCHORS[0][0]) return ANCHORS[0][1];
+  for (let i = 1; i < ANCHORS.length; i++) {
+    const [e1, a] = ANCHORS[i - 1], [e2, b] = ANCHORS[i];
+    if (elo <= e2) {
+      const k = (elo - e1) / (e2 - e1);
+      return [Math.round(a[0] + (b[0] - a[0]) * k), Math.round(a[1] + (b[1] - a[1]) * k), a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k];
+    }
+  }
+  return ANCHORS[ANCHORS.length - 1][1];
+}
+
 // ---------------------------------------------------------------- saved game
-export function loadGame() { try { return JSON.parse(localStorage.getItem(GAME_KEY) || 'null'); } catch { return null; } }
-function saveGame(g) { try { localStorage.setItem(GAME_KEY, JSON.stringify(g)); } catch { /* full */ } }
+export function loadGame(key = GAME_KEY) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } }
+export function saveGame(g, key = GAME_KEY) { try { localStorage.setItem(key, JSON.stringify(g)); } catch { /* full */ } }
 
 // ---------------------------------------------------------------- setup page (#/coach)
 export function viewCoachSetup(app) {
@@ -132,9 +146,10 @@ export function viewCoachSetup(app) {
 
 // ---------------------------------------------------------------- the game (#/coach/play)
 export class CoachGame {
-  constructor(el, { SND, applyBoardSettings }) {
+  constructor(el, { SND, applyBoardSettings, key = GAME_KEY, home = '#/coach' }) {
     this.SND = SND; this.applyBoard = applyBoardSettings;
-    this.g = loadGame();
+    this.key = key; this.home = home;
+    this.g = loadGame(key);
     el.innerHTML = `
       <div class="play coach-game">
         <div class="board-col">
@@ -155,7 +170,8 @@ export class CoachGame {
     this.popEl = $('.pop', el);
     this.applySettings();
     el.addEventListener('click', (e) => this.onClick(e));
-    if (!this.g) { location.hash = '#/coach'; return; }
+    if (!this.g) { location.hash = this.home; return; }
+    this.init();
     this.chess = new Chess();
     for (const u of this.g.moves) this.chess.move(mvArgs(u));
     this.me = this.g.color;
@@ -167,6 +183,10 @@ export class CoachGame {
     if (this.g.result) return this.finish(this.g.result, this.g.reason, true);
     this.next();
   }
+
+  init() {}
+  save() { saveGame(this.g, this.key); }
+  preOpts() { return { depth: 14, movetime: 2500 }; }
 
   applySettings() {
     this.applyBoard(this.board);
@@ -196,7 +216,7 @@ export class CoachGame {
     const fen = this.chess.fen();
     if (!this.pre || this.pre.fen !== fen || (this.pre.done && !this.pre.res)) {
       const pre = { fen, res: null };
-      pre.promise = analyse(fen, { depth: 14, movetime: 2500 }).then((r) => { pre.res = r; pre.done = true; return r; });
+      pre.promise = analyse(fen, this.preOpts()).then((r) => { pre.res = r; pre.done = true; return r; });
       this.pre = pre;
     }
     this.show();
@@ -209,7 +229,7 @@ export class CoachGame {
     let mv;
     try { mv = c.move({ from, to, promotion: promo || 'q' }); } catch { return; }
     const u = uciOf(mv), ply = this.g.moves.length;
-    this.g.moves.push(u); saveGame(this.g);
+    this.g.moves.push(u); this.save();
     (mv.captured ? this.SND.capture : this.SND.move)(true);
     this.board.setArrows([]);
     const retry = this.retryPly === ply ? this.g.marks[ply] : null;
@@ -218,11 +238,18 @@ export class CoachGame {
     this.note = null;
     this.show({ from: mv.from, to: mv.to });
     const tok = (this.tok = Symbol());
+    const r = await this.evaluate(fen0, u, ply, tok, retry);
+    if (!r) return;
+    this.afterUserMove(r.mark, r.post, ply, retry);
+  }
 
+  // engine verdict on your move u played in fen0 -> {mark, post}, or null if cancelled
+  async evaluate(fen0, u, ply, tok, retry) {
+    const c = this.chess;
     // 1. the best move in the position before your move
     let pre = this.pre && this.pre.fen === fen0 ? await this.pre.promise : null;
-    if (tok !== this.tok) return;
-    if (!pre || !pre.lines.length) { pre = await analyse(fen0, { depth: 12, movetime: 1500 }); if (tok !== this.tok) return; }
+    if (tok !== this.tok) return null;
+    if (!pre || !pre.lines.length) { pre = await analyse(fen0, { depth: 12, movetime: 1500 }); if (tok !== this.tok) return null; }
     // 2. the position after your move
     let post = null, sc1;
     const sc0 = pre && pre.lines[0] ? scoreFor(pre.lines[0].score, this.me, this.me) : null;
@@ -230,7 +257,7 @@ export class CoachGame {
     else if (c.isGameOver()) sc1 = { txt: '0.0', val: 0 };
     else if (sc0 && pre.bestmove !== u) {
       post = await analyse(c.fen(), { depth: 14, movetime: 2000 });
-      if (tok !== this.tok) return;
+      if (tok !== this.tok) return null;
       if (post && post.lines[0]) sc1 = scoreFor(post.lines[0].score, c.turn(), this.me);
     }
     let cls = 'good', drop = 0;
@@ -241,14 +268,20 @@ export class CoachGame {
       for (const [k, t] of CLS) if (drop >= t) { cls = k; break; }
     }
     const mark = { cls, drop: Math.round(drop * 10) / 10, u };
-    if (sc0) Object.assign(mark, { best: pre.bestmove, sc0: sc0.txt, sc1: sc1 ? sc1.txt : sc0.txt, fen: fen0 });
+    if (sc0) Object.assign(mark, { best: pre.bestmove, sc0: sc0.txt, sc1: sc1 ? sc1.txt : sc0.txt, fen: fen0,
+      w0: Math.round(winPct(sc0.val)), w1: Math.round(winPct(sc1 ? sc1.val : sc0.val)) });
+    if (pre && pre.lines[1]) mark.w2 = Math.round(winPct(scoreFor(pre.lines[1].score, this.me, this.me).val));
     if (post && post.lines[0]) mark.reply = post.lines[0].pv.slice(0, 8);
     if (pre && pre.lines[0]) mark.pv = pre.lines[0].pv.slice(0, 8);
     if (sc0 && pre.lines[0].score.mate > 0) mark.hadMate = pre.lines[0].score.mate;
     if (post && post.lines[0] && post.lines[0].score.mate > 0) mark.allowsMate = post.lines[0].score.mate;
     if (retry) { mark.first = retry.first || retry.cls; mark.firstDrop = retry.firstDrop != null ? retry.firstDrop : retry.drop; mark.retried = true; }
-    this.g.marks[ply] = mark; saveGame(this.g);
+    this.g.marks[ply] = mark; this.save();
+    return { mark, post };
+  }
 
+  afterUserMove(mark, post, ply, retry) {
+    const cls = mark.cls;
     if (RANK[cls] >= PAUSE_AT[this.g.strict]) return this.pause(ply);
     if (RANK[cls] >= 1) this.note = { cls: 'hint', html: this.shortNote(mark) };
     else if (retry) this.note = { cls: 'good', html: `✓ ${cls === 'best' ? 'Best move!' : 'Much better — good move.'} Keep going.` };
@@ -344,10 +377,10 @@ export class CoachGame {
     this.chess.undo();
     this.g.moves.length = ply;
     this.retryPly = ply;
-    saveGame(this.g);
+    this.save();
     this.SND.move(true);
     if (showBest) {
-      m.shown = true; saveGame(this.g);
+      m.shown = true; this.save();
       this.note = { cls: 'hint', html: `<b>Better was ${esc(sanLabel(m.fen, m.best))}</b> (green arrow). ${this.betterWhy(m)}<br>Play it — or any move you like.` };
     } else {
       this.note = { cls: 'info', html: 'Your move was taken back. <b>Find a better one</b>: what does your opponent threaten? Is every piece of yours safe after your move? Look at checks, captures and threats.' };
@@ -375,7 +408,7 @@ export class CoachGame {
     if (wait > 0) { await sleep(wait); if (tok !== this.tok || this.dead) return; }
     if (!u) { this.note = { cls: 'bad', html: 'The engine did not answer. Reload the page to continue.' }; return this.show(); }
     const mv = this.chess.move(mvArgs(u));
-    this.g.moves.push(u); saveGame(this.g);
+    this.g.moves.push(u); this.save();
     (mv.captured ? this.SND.capture : this.SND.move)(false);
     this.show({ from: mv.from, to: mv.to });
     this.next();
@@ -384,12 +417,11 @@ export class CoachGame {
   async pickMove(fen) {
     const elo = this.g.elo;
     if (!elo || elo >= 1400) {
-      const r = await analyse(fen, { movetime: elo ? 500 : 900, elo: elo || undefined });
+      const r = await analyse(fen, { movetime: elo ? 500 : 900, elo: elo ? Math.max(1320, Math.min(3190, Math.round(elo))) : undefined });
       return r && r.bestmove && r.bestmove !== '(none)' ? r.bestmove : null;
     }
     // below the engine's own minimum strength: shallow search + human-like slips
-    const cfg = { 800: [2, 5, 350, 0.12], 1000: [3, 4, 220, 0.06], 1200: [5, 3, 120, 0.025] }[elo] || [5, 3, 120, 0.025];
-    const [depth, multipv, margin, slip] = cfg;
+    const [depth, multipv, margin, slip] = botParams(elo);
     const c = new Chess(fen);
     const legal = c.moves({ verbose: true });
     if (Math.random() < slip) return uciOf(legal[Math.floor(Math.random() * legal.length)]);
@@ -409,7 +441,7 @@ export class CoachGame {
     this.note = { cls: 'hint', html: '💡 Thinking…' }; this.renderPanel();
     pre.promise.then((r) => {
       if (this.pre !== pre || this.state !== 'user' || !r || !r.bestmove || r.bestmove === '(none)') return;
-      this.g.hints++; saveGame(this.g);
+      this.g.hints++; this.save();
       const b = r.bestmove;
       this.board.setArrows([{ from: b.slice(0, 2), to: b.slice(2, 4), color: 'g' }]);
       this.note = { cls: 'hint', html: `💡 The engine suggests <b>${esc(sanLabel(pre.fen, b))}</b>. ${esc(clean(explainMove(pre.fen, b, true).text))}` };
@@ -427,7 +459,7 @@ export class CoachGame {
     }
     for (const k of Object.keys(this.g.marks)) if (+k >= this.g.moves.length) delete this.g.marks[k];
     this.g.takebacks++;
-    saveGame(this.g);
+    this.save();
     this.SND.move(true);
     this.note = { cls: 'info', html: '↶ Move taken back.' };
     this.retryPly = null;
@@ -448,22 +480,26 @@ export class CoachGame {
     const g = this.g;
     const sum = this.summary();
     if (!restored) {
-      g.result = res; g.reason = reason; saveGame(g);
-      const st = S.get();
-      st.coachGames = st.coachGames || [];
-      // a game counts for your game rating once you have made a few moves
-      const rated = g.moves.length >= 6 || res !== 'loss';
-      const d = rated ? S.rateGame(g.elo || MAX_ELO, res === 'win' ? 1 : res === 'draw' ? 0.5 : 0) : 0;
-      g.rdiff = d; saveGame(g);
-      st.coachGames.push({ t: Date.now(), elo: g.elo, color: g.color, res, reason, acc: sum.acc, n: sum.n, moves: g.moves.length, r: st.grating, d, rated });
-      if (st.coachGames.length > 200) st.coachGames.splice(0, st.coachGames.length - 200);
-      S.save();
+      g.result = res; g.reason = reason; this.save();
+      this.recordResult(res, reason, sum);
       if (res === 'win') this.SND.win(); else if (res === 'loss') this.SND.bad();
       this.note = null;
       this.showPop(res, reason, sum);
     }
     this.viewPly = null;
     this.show();
+  }
+
+  recordResult(res, reason, sum) {
+    const g = this.g, st = S.get();
+    st.coachGames = st.coachGames || [];
+    // a game counts for your game rating once you have made a few moves
+    const rated = g.moves.length >= 6 || res !== 'loss';
+    const d = rated ? S.rateGame(g.elo || MAX_ELO, res === 'win' ? 1 : res === 'draw' ? 0.5 : 0) : 0;
+    g.rdiff = d; this.save();
+    st.coachGames.push({ t: Date.now(), elo: g.elo, color: g.color, res, reason, acc: sum.acc, n: sum.n, moves: g.moves.length, r: st.grating, d, rated });
+    if (st.coachGames.length > 200) st.coachGames.splice(0, st.coachGames.length - 200);
+    S.save();
   }
 
   summary() {
@@ -523,14 +559,17 @@ export class CoachGame {
     if (act === 'better' && this.state === 'fix') this.tryAgain(true);
     if (act === 'keep' && this.state === 'fix') this.keepMove();
     if (act === 'review') { this.popEl.classList.add('hidden'); const k = Object.keys(this.g.marks).find((x) => RANK[this.g.marks[x].first || this.g.marks[x].cls] >= 1); if (k != null) this.showPly(+k); }
-    if (act === 'again') {
-      const cs = S.get().settings.coach || {};
-      const color = cs.color === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : (cs.color || this.g.color);
-      saveGame({ id: Date.now(), color, elo: this.g.elo, strict: this.g.strict, moves: [], marks: {}, takebacks: 0, hints: 0, result: null, t0: Date.now() });
-      dispatchEvent(new HashChangeEvent('hashchange'));
-    }
+    if (act === 'again') { this.newGame(); dispatchEvent(new HashChangeEvent('hashchange')); }
+    this.onAction(act, a);
     if (act === 'pgn') this.copyPgn(a);
     if (act === 'live') { this.viewPly = null; this.show(); }
+  }
+
+  onAction() {}
+  newGame() {
+    const cs = S.get().settings.coach || {};
+    const color = cs.color === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : (cs.color || this.g.color);
+    saveGame({ id: Date.now(), color, elo: this.g.elo, strict: this.g.strict, moves: [], marks: {}, takebacks: 0, hints: 0, result: null, t0: Date.now() });
   }
 
   copyPgn(btn) {
@@ -562,19 +601,31 @@ export class CoachGame {
     const turn = c.turn();
     $('.turn-dot', this.el).className = 'turn-dot ' + turn;
     const who = `You play ${this.me === 'w' ? 'White' : 'Black'} · vs computer ${levelLabel(this.g.elo)}`;
-    $('.goal-text', this.el).textContent = this.state === 'over' ? `Game over · ${who}` : this.state === 'fix' ? this.fixLine() : who;
+    $('.goal-text', this.el).textContent = this.goalText(who);
+    const S_ = this.statusInfo();
+    if (this.state === 'over') S_[1] = this.g.result === 'win' ? '✓' : this.g.result === 'loss' ? '✗' : '½';
+    const ss = $('.side-status', this.el);
+    ss.className = 'side-status ' + S_[0];
+    ss.innerHTML = `<div class="ss-icon">${S_[1]}</div><div class="ss-text">${esc(S_[2])}</div>`;
+    $('.side-btns', this.el).innerHTML = this.buttonsHTML();
+    this.renderMoves();
+    this.renderPanel();
+  }
+
+  goalText(who) { return this.state === 'over' ? `Game over · ${who}` : this.state === 'fix' ? this.fixLine() : who; }
+
+  statusInfo() {
     const m = this.g.marks[this.fixPly];
-    const S_ = {
+    return {
       user: ['', '?', 'Your move'],
       check: ['', '…', 'Coach is checking'],
       pc: ['', '…', 'Computer is thinking'],
       fix: m ? (m.cls === 'inaccuracy' ? ['hint', '?!', 'Inaccuracy'] : ['bad', m.cls === 'blunder' ? '??' : '?', m.cls === 'blunder' ? 'Blunder' : 'Mistake']) : ['bad', '?', 'Mistake'],
       over: ['', this.g.result === 'win' ? '1–0' : this.g.result === 'loss' ? '0–1' : '½', this.g.result === 'win' ? 'You won' : this.g.result === 'loss' ? 'You lost' : 'Draw'],
     }[this.state] || ['', '', ''];
-    if (this.state === 'over') S_[1] = this.g.result === 'win' ? '✓' : this.g.result === 'loss' ? '✗' : '½';
-    const ss = $('.side-status', this.el);
-    ss.className = 'side-status ' + S_[0];
-    ss.innerHTML = `<div class="ss-icon">${S_[1]}</div><div class="ss-text">${esc(S_[2])}</div>`;
+  }
+
+  buttonsHTML() {
     let b = '';
     if (this.state === 'fix') {
       b = '<button class="btn primary" data-a="retry">↺ Try again</button><button class="btn" data-a="better">👁 Better move</button><button class="btn ghost" data-a="keep">▶ Keep it</button>';
@@ -585,9 +636,7 @@ export class CoachGame {
         <button class="btn" data-a="takeback" ${this.g.moves.length && this.state !== 'check' ? '' : 'disabled'}>↶ Takeback</button>
         <button class="btn ghost" data-a="resign">🏳 Resign</button>`;
     }
-    $('.side-btns', this.el).innerHTML = b;
-    this.renderMoves();
-    this.renderPanel();
+    return b;
   }
 
   renderMoves() {
