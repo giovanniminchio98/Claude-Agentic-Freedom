@@ -223,3 +223,6 @@ export function explainLine(fen, moves) {
   else summary = 'Result: material is equal, but your position is now clearly better (a threat that can\'t be parried, or an unstoppable pawn).';
   return { steps, summary, solver };
 }
+
+// helpers shared with the openings trainer
+export { attacksFrom, boardMap, isDefended, pinsAndSkewers, the };

@@ -17,9 +17,13 @@ const DEFAULT = () => ({
   coachGames: [], // {t, elo, color, res, reason, acc, n, moves, r, d}
   // sparring: the bot's level adapts to you; it does not change your ratings
   spar: null,
+  // openings trainer: what you know (per colour, per position), sessions, progress per opening
+  op: null,
   myPuzzles: {}, // id -> {fen, moves, themes, rating, t, wBest, played, cls, src}
 });
 const SPAR = () => ({ level: null, games: [], quiz: { n: 0, ok: 0 }, opp: { n: 0, found: 0 }, weak: {}, weakThemes: {} });
+const OP = () => ({ k: { w: {}, b: {} }, sessions: [], prog: {}, set: { depth: 'm' } });
+export function op() { if (!state.op) state.op = OP(); return state.op; }
 export function spar() { if (!state.spar) state.spar = SPAR(); return state.spar; }
 
 let state;

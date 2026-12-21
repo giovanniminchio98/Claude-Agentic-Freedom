@@ -18,4 +18,4 @@ Offline-capable puzzle trainer (plain HTML/JS, no build step). Served at `/chess
 Rebuild the puzzle set: `python3 scripts/build-chess-puzzles.py lichess_db_puzzle.csv.zst`
 (bump `VERSION` in `sw.js` after changing any file so installed copies update).
 
-Credits: chess.js (BSD-2, `vendor/`), Stockfish.js 19 lite (GPL-3.0, `vendor/stockfish/`), Cburnett pieces (CC BY-SA 3.0), puzzles by Lichess (CC0).
+Credits: chess.js (BSD-2, `vendor/`), Stockfish.js 19 lite (GPL-3.0, `vendor/stockfish/`), Cburnett pieces (CC BY-SA 3.0), puzzles by Lichess (CC0), opening names from lichess-org/chess-openings (CC0), opening theory (`data/op/`) derived from Lichess broadcast games (CC BY-SA 4.0, see `scripts/chess-openings/`).

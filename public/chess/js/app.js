@@ -7,6 +7,7 @@ import { makeSounds, unlock as unlockAudio, audioStatus } from './sound.js';
 import { startEngine, analyse, stopEngine, scoreFor, verdict, engineAvailable } from './engine.js';
 import { viewCoachSetup, CoachGame, winPct } from './coach.js';
 import { viewSparSetup, SparGame, playTabs, WEAK } from './sparring.js';
+import { viewOpenings, viewOpening, OpeningTrainer, statsHTML as opStatsHTML, loadIndex as loadOpIndex } from './openings.js';
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -750,7 +751,7 @@ async function route() {
   const [r, a, b, c] = parts;
   if (['set', 'smart', 'review'].includes(r)) localStorage.setItem(LAST_KEY, location.hash);
   updateResume(r);
-  const navKey = r === 'spar' ? 'coach' : r === 'mine' || r === 'review' ? '' : r || '';
+  const navKey = r === 'spar' ? 'coach' : r === 'openings' ? 'openings' : r === 'mine' || r === 'review' ? '' : r || '';
   document.querySelectorAll('.nav a').forEach((x) => x.classList.toggle('on', (x.getAttribute('href') || '').replace('#/', '') === navKey));
   window.scrollTo(0, 0);
   try {
@@ -766,7 +767,15 @@ async function route() {
     if (r === 'exam') return await viewExam(a);
     if (r === 'review') return await viewReview();
     if (r === 'learn') return a ? viewTheme(a) : viewLearn();
-    if (r === 'stats') return viewStats();
+    if (r === 'stats') return await viewStats();
+    if (r === 'openings') {
+      if (!a) return await viewOpenings(app);
+      if (!b) return await viewOpening(app, a);
+      const t = new OpeningTrainer(app, { SND, applyBoardSettings, id: a, color: b, mode: c });
+      current = t;
+      document.onkeydown = (e) => t.key(e);
+      return;
+    }
     if (r === 'mine') return await viewMine();
     if (r === 'coach' || r === 'spar') {
       if (a !== 'play') {
@@ -822,6 +831,7 @@ async function viewHome() {
         <a class="btn block" href="#/levels">📚 Train by level & theme <span class="small">— 800 → 2400</span></a>
         <a class="btn block" href="#/spar">🥊 Sparring <span class="small">— real games vs a bot that follows your level (${S.spar().level != null ? S.spar().level : 'new'})</span></a>
         <a class="btn block" href="#/coach">🤖 Play with a coach <span class="small">— it stops you when you blunder</span></a>
+        <a class="btn block" href="#/openings">📖 Openings <span class="small">— learn the main openings move by move, White & Black</span></a>
         <a class="btn block" href="#/test">🎯 Test my skills <span class="small">— placement test, timed rush, exams</span></a>
         <a class="btn block" href="#/review">🔁 Review mistakes <span class="small">${due ? `— <b>${due}</b> due today` : '— nothing due'}</span></a>
       </div>
@@ -1241,8 +1251,11 @@ function lessonHTML(k) {
 }
 
 // ---------------------------------------------------------------- stats
-function viewStats() {
+async function viewStats() {
   const st = S.get();
+  const opIdx = await loadOpIndex().catch(() => []);
+  const opName = (id) => (opIdx.find((x) => x.id === id) || { name: id }).name;
+  const opCard = await opStatsHTML();
   const h = st.history;
   const rated = h.filter((x) => x.d !== undefined);
   const pts = rated.slice(-300).map((x) => x.r);
@@ -1262,8 +1275,10 @@ function viewStats() {
   // one timeline with both: 🧩 puzzle / ♟ game, and how each changed its rating
   const lvl = (e) => (e ? e : 'Max');
   const sp = S.spar();
-  const act = [...h.slice(-40).map((x) => ({ t: x.t, kind: 'p', x })), ...cg.slice(-40).map((x) => ({ t: x.t, kind: 'g', x })), ...sp.games.slice(-40).map((x) => ({ t: x.t, kind: 's', x }))].sort((a, b) => b.t - a.t).slice(0, 40);
-  const actRows = act.map(({ kind, x }) => kind === 's'
+  const act = [...h.slice(-40).map((x) => ({ t: x.t, kind: 'p', x })), ...cg.slice(-40).map((x) => ({ t: x.t, kind: 'g', x })), ...sp.games.slice(-40).map((x) => ({ t: x.t, kind: 's', x })), ...S.op().sessions.slice(-40).map((x) => ({ t: x.t, kind: 'o', x }))].sort((a, b) => b.t - a.t).slice(0, 40);
+  const actRows = act.map(({ kind, x }) => kind === 'o'
+    ? `<tr><td>📖 Opening</td><td><a href="#/openings/${x.id}">${esc(opName(x.id))}</a> ${x.c === 'w' ? '♔' : '♚'} · ${x.mode === 'practice' ? '🎯 practice' : '📖 learn'} · to move ${Math.ceil(x.plies / 2)}</td><td class="${x.mode === 'practice' && x.n ? (x.ok === x.n ? 'up' : x.ok < x.n / 2 ? 'down' : '') : ''}">${x.mode === 'practice' && x.n ? `${x.ok}/${x.n} first try` : 'Learned'}</td><td>known ${Math.round((x.m1 || 0) * 100)}%${x.m1 > x.m0 ? ` <span class="up">+${Math.round((x.m1 - x.m0) * 100)}</span>` : ''}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
+    : kind === 's'
     ? `<tr><td>🥊 Sparring</td><td>vs bot ${x.level} ${x.color === 'w' ? '♔' : '♚'} · ${x.acc}%</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'down' : ''}">${x.res === 'win' ? 'Won' : x.res === 'loss' ? 'Lost' : 'Draw'}</td><td><span class="muted">unrated</span> · bot → ${x.next}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
     : kind === 'p'
     ? `<tr><td>🧩 ${x.band === 'my' ? 'My game puzzle' : 'Puzzle'}</td><td><a href="#/p/${x.band}/${x.id}">${x.pr}</a> · ${esc(themeName(x.theme))}</td><td class="${x.s === 1 ? 'up' : x.s > 0 ? '' : 'down'}">${x.s === 1 ? 'Solved' : x.s > 0 ? 'With hint' : 'Missed'}</td><td>${x.d ? `${x.r} <span class="${x.d > 0 ? 'up' : 'down'}">${x.d > 0 ? '+' : ''}${x.d}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
@@ -1297,7 +1312,8 @@ function viewStats() {
       <div><div class="big">${sp.opp.n ? Math.round((sp.opp.found / sp.opp.n) * 100) : 0}%</div><div class="small muted">chances found</div></div></div>
       ${lineChart([...sp.games.map((g) => g.level), ...(sp.level != null ? [sp.level] : [])], 'Play sparring games to see your bot level evolve.', '#e0a64a')}
       <a class="btn" href="#/spar">🥊 Sparring: level & weakness profile</a></div>
-    <div class="card"><h3>History <span class="muted small">(🧩 puzzle / ♟ game — and how each changed that rating)</span></h3>
+    ${opCard}
+    <div class="card"><h3>History <span class="muted small">(🧩 puzzle / ♟ game / 🥊 sparring / 📖 opening — and what each changed)</span></h3>
       ${actRows ? `<div class="tbl-wrap"><table class="tbl">${actRows}</table></div>` : '<p class="muted">Nothing yet.</p>'}</div>
     <div class="card"><h3>By theme <span class="muted small">(weakest first)</span></h3>
       ${rows.length ? `<table class="tbl"><tr><th>Theme</th><th>Solved</th><th>Accuracy</th><th>Avg time</th><th></th></tr>${rows.map(([k, v]) =>
