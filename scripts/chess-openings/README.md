@@ -12,3 +12,16 @@ Builds `public/chess/data/op/*.json` (one theory graph per opening) from the
 
 Each node is `[games, white wins, draws, [[san, child, games], ...]]`; node 0 is the position after the opening's first moves (`entry`).
 The data files are an adaptation of the Lichess broadcast games and are shared under CC BY-SA 4.0.
+
+## Puzzles from each opening
+
+    python3 puzzles.py lichess_db_puzzle.csv.zst   # -> public/chess/data/op/puz/<opening>.json
+
+Lichess puzzle database (CC0), filtered by its OpeningTags, positions up to move 20,
+up to 12 puzzles per 100 rating points, for each side.
+
+## Traps
+
+The trap lines live in `public/chess/js/traps.js`. `verify-traps.py traps.json` (a list of
+`{id, side, bait, moves}`) checks with Stockfish that the move before the bait is fine, the bait loses,
+and the winner's moves are (near) best. Every trap in the app passed this check.

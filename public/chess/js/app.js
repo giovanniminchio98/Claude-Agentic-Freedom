@@ -7,7 +7,8 @@ import { makeSounds, unlock as unlockAudio, audioStatus } from './sound.js';
 import { startEngine, analyse, stopEngine, scoreFor, verdict, engineAvailable } from './engine.js';
 import { viewCoachSetup, CoachGame, winPct } from './coach.js';
 import { viewSparSetup, SparGame, playTabs, WEAK } from './sparring.js';
-import { viewOpenings, viewOpening, OpeningTrainer, statsHTML as opStatsHTML, loadIndex as loadOpIndex } from './openings.js';
+import { viewOpenings, viewOpening, OpeningTrainer, statsHTML as opStatsHTML, loadIndex as loadOpIndex, loadPuz, puzStat, dueOf } from './openings.js';
+import { TrapTrainer, TRAPS, trapsFor, trapStat } from './traps.js';
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -33,6 +34,14 @@ function myPuzzleList() {
 }
 async function loadBand(b) {
   if (b === 'my') { const list = myPuzzleList(); return { list, byId: Object.fromEntries(list.map((p) => [p.id, p])), byTheme: {} }; }
+  if (typeof b === 'string' && b.startsWith('op:')) { // puzzles from one opening (both sides)
+    if (!DATA.bands[b]) {
+      const d = await loadPuz(b.slice(3));
+      const list = ['w', 'b'].flatMap((solver) => d[solver].map(([id, fen, moves, rating, themes]) => ({ id, fen, moves: moves.split(' '), rating, themes, band: b, solver })));
+      DATA.bands[b] = { list, byId: Object.fromEntries(list.map((p) => [p.id, p])), byTheme: {} };
+    }
+    return DATA.bands[b];
+  }
   if (!DATA.bands[b]) {
     const d = await (await fetch(`data/b${b}.json`)).json();
     d.list = d.puzzles.map(([id, fen, moves, rating, themes]) => ({ id, fen, moves: moves.split(' '), rating, themes, band: b }));
@@ -748,10 +757,10 @@ async function route() {
   cleanup();
   closeModal();
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  const [r, a, b, c] = parts;
+  const [r, a, b, c, d] = parts;
   if (['set', 'smart', 'review'].includes(r)) localStorage.setItem(LAST_KEY, location.hash);
   updateResume(r);
-  const navKey = r === 'spar' ? 'coach' : r === 'openings' ? 'openings' : r === 'mine' || r === 'review' ? '' : r || '';
+  const navKey = r === 'spar' ? 'coach' : ['openings', 'trap', 'workout'].includes(r) ? 'openings' : r === 'mine' || r === 'review' ? '' : r || '';
   document.querySelectorAll('.nav a').forEach((x) => x.classList.toggle('on', (x.getAttribute('href') || '').replace('#/', '') === navKey));
   window.scrollTo(0, 0);
   try {
@@ -759,7 +768,7 @@ async function route() {
     if (r === 'levels') return await viewLevels();
     if (r === 'level') return await viewLevel(+a);
     if (r === 'set') return await viewSet(+a, b, c ? +c : null);
-    if (r === 'p') return await viewSingle(+a, b);
+    if (r === 'p') return await viewSingle(/^\d+$/.test(a) ? +a : a, b);
     if (r === 'smart') return await viewSmart();
     if (r === 'test') return viewTestMenu();
     if (r === 'placement') return await viewPlacement();
@@ -771,6 +780,7 @@ async function route() {
     if (r === 'openings') {
       if (!a) return await viewOpenings(app);
       if (!b) return await viewOpening(app, a);
+      if (b === 'puzzles') return await viewOpPuzzles(a, c, d);
       const t = new OpeningTrainer(app, { SND, applyBoardSettings, id: a, color: b, mode: c });
       current = t;
       document.onkeydown = (e) => t.key(e);
@@ -788,6 +798,13 @@ async function route() {
       document.onkeydown = (e) => game.key(e);
       return;
     }
+    if (r === 'trap') {
+      const t = new TrapTrainer(app, { SND, applyBoardSettings, id: a, color: b });
+      current = t;
+      document.onkeydown = (e) => t.key(e);
+      return;
+    }
+    if (r === 'workout') return await viewWorkout();
     if (r === 'settings') return renderSettings(app);
     viewHome();
   } catch (err) {
@@ -832,6 +849,7 @@ async function viewHome() {
         <a class="btn block" href="#/spar">🥊 Sparring <span class="small">— real games vs a bot that follows your level (${S.spar().level != null ? S.spar().level : 'new'})</span></a>
         <a class="btn block" href="#/coach">🤖 Play with a coach <span class="small">— it stops you when you blunder</span></a>
         <a class="btn block" href="#/openings">📖 Openings <span class="small">— learn the main openings move by move, White & Black</span></a>
+        <a class="btn block" href="#/workout">⚡ Opening workout <span class="small">— 8 quick tasks: theory, opening tactics, traps</span></a>
         <a class="btn block" href="#/test">🎯 Test my skills <span class="small">— placement test, timed rush, exams</span></a>
         <a class="btn block" href="#/review">🔁 Review mistakes <span class="small">${due ? `— <b>${due}</b> due today` : '— nothing due'}</span></a>
       </div>
@@ -1005,6 +1023,122 @@ async function viewMine() {
   current = runner;
   document.onkeydown = (e) => runner.key(e);
   go();
+}
+
+// ---------------------------------------------------------------- puzzles from one opening (#/openings/<id>/puzzles/<color>/<mine|theirs>)
+// pick n puzzles near your rating, unseen first
+function pickNear(list, n, rating, exclude = new Set()) {
+  const att = S.get().attempts;
+  const fresh = list.filter((p) => !att[p.id] && !exclude.has(p.id));
+  const pool = (fresh.length >= n ? fresh : list.filter((p) => !exclude.has(p.id)))
+    .map((p) => [Math.abs(p.rating - rating) + Math.random() * 120, p]).sort((x, y) => x[0] - y[0]).slice(0, Math.max(n * 3, 12)).map((x) => x[1]);
+  const out = [];
+  while (out.length < n && pool.length) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  return out.sort((x, y) => x.rating - y.rating);
+}
+async function viewOpPuzzles(id, color, kind) {
+  color = color === 'b' ? 'b' : 'w';
+  kind = kind === 'theirs' ? 'theirs' : 'mine';
+  const [idx, d] = await Promise.all([loadOpIndex(), loadBand('op:' + id)]);
+  const meta = idx.find((x) => x.id === id) || { name: id };
+  const solver = kind === 'mine' ? color : color === 'w' ? 'b' : 'w';
+  const list = pickNear(d.list.filter((p) => p.solver === solver), 10, S.get().rating);
+  const head = kind === 'mine' ? `⚔️ <b>${esc(meta.name)}</b> · your chances as ${color === 'w' ? 'White' : 'Black'}`
+    : `🛡 <b>${esc(meta.name)}</b> · their tricks: you play ${solver === 'w' ? 'White' : 'Black'} to see what to watch out for`;
+  app.innerHTML = `<div class="card slim">${head} · <span id="opz-n">1</span>/${list.length} · <span id="opz-s" class="muted small"></span></div><div id="runner"></div>`;
+  let i = 0, ok = 0;
+  const st = puzStat(id, color, kind);
+  const go = () => {
+    if (i >= list.length) {
+      app.innerHTML = `<div class="card"><h2>Done ✅ ${ok}/${list.length}</h2><p>${kind === 'mine' ? 'These are the tactics you can win with in this opening.' : 'These are the tricks your opponents can use against you in this opening — now you know what to look out for.'}</p>
+        <div class="row gap wrap"><button class="btn primary" id="opz-more">🔁 10 more</button>
+        <a class="btn" href="#/openings/${id}/puzzles/${color}/${kind === 'mine' ? 'theirs' : 'mine'}">${kind === 'mine' ? '🛡 Their tricks' : '⚔️ Your chances'}</a><a class="btn ghost" href="#/openings/${id}">← ${esc(meta.name)}</a></div></div>`;
+      $('#opz-more').onclick = () => route();
+      return;
+    }
+    $('#opz-n').textContent = i + 1;
+    runner.start(list[i++]);
+  };
+  const runner = new Runner($('#runner'), {
+    mode: 'opening', theme: 'opening', onNext: go,
+    onDone: (res) => { st.n++; if (res.ok) { st.ok++; ok++; } S.save(); $('#opz-s').textContent = `${ok}/${i} solved`; },
+  });
+  current = runner;
+  document.onkeydown = (e) => runner.key(e);
+  go();
+}
+
+// ---------------------------------------------------------------- opening workout (#/workout): 8 short mixed tasks
+async function viewWorkout() {
+  const o = S.op(), st = S.get();
+  if (!o.workouts) o.workouts = [];
+  let mine = Object.entries(o.prog).sort((x, y) => y[1].t - x[1].t).map(([k, p]) => { const [id, c] = k.split(':'); return { id, c, p }; });
+  if (!mine.length) mine = [{ id: 'italian', c: 'w', p: null }, { id: 'caro', c: 'b', p: null }];
+  mine = mine.slice(0, 6);
+  const idx = await loadOpIndex();
+  const nm = (id) => (idx.find((x) => x.id === id) || { name: id }).name;
+  const rnd = (arr) => arr[Math.floor(Math.random() * arr.length)];
+  const byDue = mine.slice().sort((x, y) => dueOf(y.p) - dueOf(x.p));
+  const used = new Set();
+  const puzzleTask = async (kind, early) => {
+    const m = rnd(mine);
+    const d = await loadBand('op:' + m.id).catch(() => null);
+    if (!d) return null;
+    const solver = kind === 'mine' ? m.c : m.c === 'w' ? 'b' : 'w';
+    let pool = d.list.filter((p) => p.solver === solver);
+    if (early === 'mid') pool = pool.filter((p) => +p.fen.split(' ')[5] >= 10);
+    const [p] = pickNear(pool, 1, st.rating, used);
+    if (!p) return null;
+    used.add(p.id);
+    return { type: 'puzzle', kind, p, label: `${kind === 'mine' ? '⚔️ Your chance' : '🛡 Their trick'} · ${nm(m.id)}${early === 'mid' ? ' · early middlegame' : ''}` };
+  };
+  const trapTask = () => {
+    const cands = mine.flatMap((m) => trapsFor(m.id).map((t) => ({ t, c: m.c })));
+    const all = cands.length ? cands : TRAPS.map((t) => ({ t, c: t.side }));
+    const todo = all.filter((x) => !(trapStat(x.t, x.c) || {}).last);
+    const x = rnd(todo.length ? todo : all);
+    return { type: 'trap', id: x.t.id, c: x.c, label: `${x.c === x.t.side ? '🪤 Spring the trap' : '🛡 Avoid the trap'} · ${x.t.name}` };
+  };
+  const line = (m) => ({ type: 'line', id: m.id, c: m.c, label: `🎯 Theory · ${nm(m.id)} as ${m.c === 'w' ? 'White' : 'Black'}` });
+  const tasks = [line(byDue[0]), await puzzleTask('mine'), await puzzleTask('mine'), trapTask(), await puzzleTask('theirs'),
+    line(byDue[1] || byDue[0]), await puzzleTask('mine', 'mid'), await puzzleTask('theirs', 'mid')].filter(Boolean);
+  app.innerHTML = '<div class="card slim wk-head"><div id="wk-t"></div><div class="progress"><div id="wk-p"></div></div></div><div id="wk-body"></div>';
+  let i = 0, cur = null;
+  const res = [];
+  const done = (ok) => { res.push(!!ok); i++; run(); };
+  const run = () => {
+    if (cur && cur.destroy) cur.destroy();
+    cur = null;
+    if (i >= tasks.length) {
+      const ok = res.filter(Boolean).length;
+      o.workouts.push({ t: Date.now(), ok, n: tasks.length });
+      S.save();
+      app.innerHTML = `<div class="card"><h2>⚡ Workout done: ${ok}/${tasks.length}</h2>
+        <div class="steps">${tasks.map((t, k) => `<div class="step ${res[k] ? 'mine' : 'theirs'}"><div class="san">${res[k] ? '✓' : '✗'} ${esc(t.label)}</div></div>`).join('')}</div>
+        <p class="small muted">✗ = needed a hint, a second try, or missed. Those come back: theory moves through spaced repetition, missed puzzles in Review.</p>
+        <div class="row gap wrap"><button class="btn primary" id="wk-again">⚡ Another workout</button><a class="btn" href="#/openings">📖 Openings</a><a class="btn ghost" href="#/stats">📈 Stats</a></div></div>`;
+      $('#wk-again').onclick = () => route();
+      return;
+    }
+    const t = tasks[i];
+    $('#wk-t').innerHTML = `⚡ <b>Workout</b> · task ${i + 1}/${tasks.length} · ${esc(t.label)}`;
+    $('#wk-p').style.width = `${(i / tasks.length) * 100}%`;
+    // a fresh element per task, so listeners of finished tasks can't fire again
+    const wrap = $('#wk-body');
+    wrap.innerHTML = '';
+    const body = document.createElement('div');
+    wrap.appendChild(body);
+    if (t.type === 'line') cur = new OpeningTrainer(body, { SND, applyBoardSettings, id: t.id, color: t.c, mode: 'practice', depth: 's', onEnd: (r) => done(r.ok) });
+    else if (t.type === 'trap') cur = new TrapTrainer(body, { SND, applyBoardSettings, id: t.id, color: t.c, onEnd: (r) => done(r.ok) });
+    else {
+      let ok = false;
+      cur = new Runner(body, { mode: 'opening', theme: 'opening', onDone: (r) => { ok = r.ok; const s2 = puzStat(t.p.band.slice(3), t.kind === 'mine' ? t.p.solver : t.p.solver === 'w' ? 'b' : 'w', t.kind); s2.n++; if (r.ok) s2.ok++; S.save(); }, onNext: () => done(ok) });
+      cur.start(t.p);
+    }
+  };
+  current = { destroy: () => { if (cur && cur.destroy) cur.destroy(); }, key: (e) => cur && cur.key && cur.key(e) };
+  document.onkeydown = (e) => current.key(e);
+  run();
 }
 
 // ---------------------------------------------------------------- review (spaced repetition)
@@ -1281,12 +1415,12 @@ async function viewStats() {
     : kind === 's'
     ? `<tr><td>🥊 Sparring</td><td>vs bot ${x.level} ${x.color === 'w' ? '♔' : '♚'} · ${x.acc}%</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'down' : ''}">${x.res === 'win' ? 'Won' : x.res === 'loss' ? 'Lost' : 'Draw'}</td><td><span class="muted">unrated</span> · bot → ${x.next}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
     : kind === 'p'
-    ? `<tr><td>🧩 ${x.band === 'my' ? 'My game puzzle' : 'Puzzle'}</td><td><a href="#/p/${x.band}/${x.id}">${x.pr}</a> · ${esc(themeName(x.theme))}</td><td class="${x.s === 1 ? 'up' : x.s > 0 ? '' : 'down'}">${x.s === 1 ? 'Solved' : x.s > 0 ? 'With hint' : 'Missed'}</td><td>${x.d ? `${x.r} <span class="${x.d > 0 ? 'up' : 'down'}">${x.d > 0 ? '+' : ''}${x.d}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
+    ? `<tr><td>🧩 ${x.band === 'my' ? 'My game puzzle' : String(x.band).startsWith('op:') ? 'Opening puzzle' : 'Puzzle'}</td><td><a href="#/p/${x.band}/${x.id}">${x.pr}</a> · ${esc(themeName(x.theme))}</td><td class="${x.s === 1 ? 'up' : x.s > 0 ? '' : 'down'}">${x.s === 1 ? 'Solved' : x.s > 0 ? 'With hint' : 'Missed'}</td><td>${x.d ? `${x.r} <span class="${x.d > 0 ? 'up' : 'down'}">${x.d > 0 ? '+' : ''}${x.d}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
     : `<tr><td>♟ Game</td><td>vs ${lvl(x.elo)} ${x.color === 'w' ? '♔' : '♚'} · ${x.acc}%</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'down' : ''}">${x.res === 'win' ? 'Won' : x.res === 'loss' ? 'Lost' : 'Draw'}</td><td>${x.r != null && x.rated !== false ? `${x.r} <span class="${x.d > 0 ? 'up' : x.d < 0 ? 'down' : 'muted'}">${x.d > 0 ? '+' : ''}${x.d || 0}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`).join('');
   const ts = S.themeStats();
   const rows = Object.entries(ts).filter(([k]) => THEMES[k] && THEMES[k].group).sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n);
   const byBand = {};
-  for (const x of h) { if (x.band === 'my') continue; const o = (byBand[x.band] = byBand[x.band] || { n: 0, ok: 0, ms: 0 }); o.n++; o.ok += x.s === 1 ? 1 : 0; o.ms += x.ms || 0; }
+  for (const x of h) { if (typeof x.band !== 'number') continue; const o = (byBand[x.band] = byBand[x.band] || { n: 0, ok: 0, ms: 0 }); o.n++; o.ok += x.s === 1 ? 1 : 0; o.ms += x.ms || 0; }
   const solved = h.filter((x) => x.s === 1).length;
   const time = h.reduce((a, x) => a + (x.ms || 0), 0);
   app.innerHTML = `

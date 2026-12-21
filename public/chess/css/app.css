@@ -300,3 +300,4 @@ b.due { color: var(--half); }
 @media (max-width: 560px) { .nav a.nav-home { display: none; } }
 .big-btn small { display: block; font-size: .75rem; font-weight: 400; opacity: .85; }
 .seg + .kv { margin-top: 12px; }
+.wk-head .progress { margin: 6px 0 0; }

@@ -10,6 +10,7 @@ import { NAME, VALUE, attacksFrom, boardMap, pinsAndSkewers, the } from './expla
 import * as S from './store.js';
 import { analyse, stopEngine, startEngine, scoreFor, verdict, engineAvailable } from './engine.js';
 import { dests, kingInCheck, esc, saveGame, winPct, LEVELS } from './coach.js';
+import { TRAPS, trapsFor, trapsListHTML } from './traps.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const DAY = 864e5;
@@ -92,6 +93,9 @@ let INDEX = null, NAMES = null;
 const GRAPHS = {};
 export const loadIndex = () => (INDEX = INDEX || fetch('data/op/index.json').then((r) => { if (!r.ok) throw new Error('Openings data not found'); return r.json(); }));
 const loadGraph = (id) => (GRAPHS[id] = GRAPHS[id] || fetch(`data/op/${id}.json`).then((r) => { if (!r.ok) throw new Error('Opening not found'); return r.json(); }));
+const PUZ = {};
+export const loadPuz = (id) => (PUZ[id] = PUZ[id] || fetch(`data/op/puz/${id}.json`).then((r) => { if (!r.ok) throw new Error('no puzzles'); return r.json(); }));
+export const puzStat = (id, color, kind) => { const o = S.op(); if (!o.puz) o.puz = {}; return o.puz[`${id}:${color}:${kind}`] || (o.puz[`${id}:${color}:${kind}`] = { n: 0, ok: 0 }); };
 const names = () => (NAMES = NAMES || fetch('data/openings.json').then((r) => r.json()).catch(() => ({})));
 const epd = (fen) => fen.split(' ').slice(0, 4).join(' ');
 const sideName = (c) => (c === 'w' ? 'White' : 'Black');
@@ -291,21 +295,36 @@ export async function viewOpenings(app) {
       ${progRows.length ? `<div class="kv small"><span>Openings started <b>${progRows.length}</b></span><span>Positions known <b>${known}</b></span><span>Due for review <b>${totalDue}</b></span></div>
         ${mostDue && dueOf(mostDue.p) ? `<a class="btn primary" href="#/openings/${mostDue.id}/${mostDue.c}/practice">🔁 Review due moves · ${esc(by[mostDue.id].name)} (${dueOf(mostDue.p)})</a>` : ''}` : ''}
     </div>
+    <div class="card"><h3>⚡ Opening workout <span class="small muted">~8 minutes</span></h3>
+      <p class="small">8 quick tasks from <b>your</b> openings: theory moves that are due, puzzles from real games in those openings (your chances and their tricks, up to move 20), and a trap to spring or avoid.</p>
+      <a class="btn primary" href="#/workout">⚡ Start a workout</a>${(o.workouts || []).length ? ` <span class="small muted">${o.workouts.length} done · last ${o.workouts[o.workouts.length - 1].ok}/${o.workouts[o.workouts.length - 1].n}</span>` : ''}</div>
     <div class="card small"><b>Not sure what to pick?</b> A simple starter repertoire at 1000–1400:
       <b>White</b> — 1.e4 with the <a href="#/openings/italian">Italian</a>, the <a href="#/openings/alapin">Alapin</a> vs the Sicilian, and the <a href="#/openings/caro">Caro-Kann</a> / <a href="#/openings/french">French</a> / <a href="#/openings/scandi">Scandinavian</a> trained as White ·
       <b>Black</b> — the <a href="#/openings/caro">Caro-Kann</a> or <a href="#/openings/e5">1…e5</a> vs 1.e4, and the <a href="#/openings/qgd">QGD</a> vs 1.d4. Every opening can be trained from both sides.</div>
     ${GROUPS.map(([g, title]) => `<div class="card"><h3>${esc(title)}</h3><div class="op-list">${index.filter((x) => (INFO[x.id] || ['flank'])[0] === g).map(row).join('')}</div></div>`).join('')}
+    <div class="card"><h3>🪤 Opening traps</h3><p class="small muted">Classic traps, checked with the engine. 🪤 = spring it (you win), 🛡 = avoid it (you could fall for it). Each trap can be trained from both sides.</p>
+      ${trapsListHTML(TRAPS, (t) => t.side)}</div>
     <p class="small muted">Theory: moves played by 2200+ rated players in tournament games broadcast on Lichess (CC BY-SA 4.0). Opening names: lichess-org/chess-openings (CC0).</p>`;
 }
 
 // ---------------------------------------------------------------- one opening (#/openings/<id>)
 export async function viewOpening(app, id) {
-  const [index, G, N] = await Promise.all([loadIndex(), loadGraph(id), names()]);
+  const [index, G, N, P] = await Promise.all([loadIndex(), loadGraph(id), names(), loadPuz(id).catch(() => null)]);
   const meta = index.find((x) => x.id === id);
   if (!meta) throw new Error('Unknown opening');
   const info = INFO[id] || ['flank', 0, '', []];
   const o = S.op();
   let color = o.set.color && o.set.colorFor === id ? o.set.color : meta.side;
+  const puzCard = () => {
+    if (!P) return '';
+    const other = color === 'w' ? 'b' : 'w';
+    const me = puzStat(id, color, 'mine'), th = puzStat(id, color, 'theirs');
+    return `<div class="card"><h3>🧩 Puzzles from the ${esc(meta.name)}</h3>
+      <p class="small muted">Real positions from games in this opening, up to move 20 — the tactics you'll actually meet. Picked around your puzzle rating (${S.get().rating}).</p>
+      <div class="row gap wrap"><a class="btn primary big-btn" href="#/openings/${id}/puzzles/${color}/mine">⚔️ Your chances <small>you play ${sideName(color)} · ${P[color].length} puzzles</small></a>
+        <a class="btn big-btn" href="#/openings/${id}/puzzles/${color}/theirs">🛡 Their tricks <small>you play ${sideName(other)}: see what to watch out for · ${P[other].length}</small></a></div>
+      ${me.n || th.n ? `<p class="small">Solved: your chances <b>${me.ok}/${me.n}</b> · their tricks <b>${th.ok}/${th.n}</b></p>` : ''}</div>`;
+  };
   const render = () => {
     const depth = o.set.depth || 'm';
     const m = measure(G, color, depth);
@@ -343,7 +362,9 @@ export async function viewOpening(app, id) {
       </div>
       <div class="card"><h3>Main line ${lastName ? `<span class="small muted">→ ${esc(lastName)}</span>` : ''}</h3>
         <div class="mainline">${mlHtml}</div>
-        <p class="small muted">Your moves are underlined: <span class="ml me known">green</span> = known, <span class="ml me due">orange</span> = due, <span class="ml me learning">red</span> = still learning. The opponent won't always play these: practice also covers the other common replies.</p></div>`;
+        <p class="small muted">Your moves are underlined: <span class="ml me known">green</span> = known, <span class="ml me due">orange</span> = due, <span class="ml me learning">red</span> = still learning. The opponent won't always play these: practice also covers the other common replies.</p></div>
+      ${puzCard()}
+      <div class="card"><h3>🪤 Traps in this opening</h3>${trapsFor(id).length ? `<p class="small muted">🪤 spring it = you are the side that wins · 🛡 avoid it = you are the side that could fall for it.</p>${trapsListHTML(trapsFor(id), () => color)}` : '<p class="small muted">No classic trap in our list for this opening — its puzzles cover the typical tactics.</p>'}</div>`;
     app.querySelectorAll('.seg').forEach((s) => s.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -358,10 +379,10 @@ export async function viewOpening(app, id) {
 
 // ---------------------------------------------------------------- the trainer (#/openings/<id>/<color>/<mode>)
 export class OpeningTrainer {
-  constructor(el, { SND, applyBoardSettings, id, color, mode }) {
-    this.SND = SND; this.applyBoard = applyBoardSettings;
+  constructor(el, { SND, applyBoardSettings, id, color, mode, depth, onEnd }) {
+    this.SND = SND; this.applyBoard = applyBoardSettings; this.onEnd = onEnd;
     this.id = id; this.me = color === 'b' ? 'b' : 'w'; this.mode = mode === 'practice' ? 'practice' : 'learn';
-    this.depth = S.op().set.depth || 'm';
+    this.depth = depth || S.op().set.depth || 'm';
     el.innerHTML = `
       <div class="play coach-game op-game">
         <div class="board-col">
@@ -391,7 +412,7 @@ export class OpeningTrainer {
     this.G = G; this.N = N;
     this.rep = repertoire(G, this.me, this.depth);
     this.subMemo = new Map();
-    this.m0 = measure(G, this.me, this.depth).m;
+    this.m0 = measure(G, this.me, S.op().set.depth || 'm').m;
     this.sess = { ok: 0, n: 0, lines: 0 };
     if (engineAvailable()) startEngine();
     this.newLine();
@@ -575,7 +596,7 @@ export class OpeningTrainer {
     const plies = this.ply();
     const nd = this.node != null ? G.nodes[this.node] : null;
     this.sess.ok += this.lineStats.ok; this.sess.n += this.lineStats.n; this.sess.lines++;
-    const p = saveProgress(this.id, this.me, this.depth, G, { ok: this.lineStats.ok, n: this.lineStats.n, session: true });
+    const p = saveProgress(this.id, this.me, S.op().set.depth || 'm', G, { ok: this.lineStats.ok, n: this.lineStats.n, session: true });
     const o = S.op();
     o.sessions.push({ t: Date.now(), id: this.id, c: this.me, mode: this.mode, ok: this.lineStats.ok, n: this.lineStats.n, plies, m0: this.m0, m1: p.m });
     if (o.sessions.length > 2000) o.sessions.splice(0, o.sessions.length - 2000);
@@ -607,6 +628,7 @@ export class OpeningTrainer {
   }
 
   onClick(e) {
+    if (this.dead) return;
     const a = e.target.closest('[data-a]');
     if (!a) return;
     const act = a.dataset.a;
@@ -614,9 +636,10 @@ export class OpeningTrainer {
     if (act === 'restart' || act === 'again') this.newLine();
     if (act === 'learn' || act === 'practice') { location.hash = `#/openings/${this.id}/${this.me}/${act}`; }
     if (act === 'playon') this.playOn();
+    if (act === 'next' && this.onEnd) this.onEnd({ ok: this.lineStats.n > 0 && this.lineStats.ok === this.lineStats.n });
   }
 
-  key(e) { if (e.key === 'Enter' && this.state === 'over') this.newLine(); }
+  key(e) { if (e.key === 'Enter' && this.state === 'over') { if (this.onEnd) this.onEnd({ ok: this.lineStats.n > 0 && this.lineStats.ok === this.lineStats.n }); else this.newLine(); } }
 
   // ---- rendering
   show() {
@@ -649,7 +672,7 @@ export class OpeningTrainer {
     ss.className = 'side-status ' + st[0];
     ss.innerHTML = `<div class="ss-icon">${st[1]}</div><div class="ss-text">${esc(st[2])}</div>`;
     $('.side-btns', this.el).innerHTML = this.state === 'over'
-      ? '<button class="btn primary" data-a="again">🔁 Next line</button><button class="btn" data-a="playon">▶ Play on</button>'
+      ? (this.onEnd ? '<button class="btn primary" data-a="next">▶ Next task</button>' : '<button class="btn primary" data-a="again">🔁 Next line</button><button class="btn" data-a="playon">▶ Play on</button>')
       : `${this.mode === 'practice' ? `<button class="btn" data-a="hint" ${this.state === 'user' ? '' : 'disabled'}>💡 Hint</button>` : ''}<button class="btn ghost" data-a="restart">↺ Restart</button>`;
     this.renderMoves();
     this.renderPanel();
@@ -680,11 +703,11 @@ export class OpeningTrainer {
         ${this.mode === 'practice' ? `<div class="kv small"><span>This line: first try <b>${ls.ok}</b> / ${ls.n}</span><span>Session: <b>${this.sess.ok}</b> / ${this.sess.n} · ${this.sess.lines} line${this.sess.lines === 1 ? '' : 's'}</span></div>` : ''}
         <div class="kv small"><span>Known <b>${s.p.known}</b> / ${s.p.tot} positions ${bar(s.p.m)}</span><span>Main line <b>${s.p.ml[0]}</b> / ${s.p.ml[1]}</span></div>
         <p class="small">${esc(res)}${s.eng ? `<br>Engine: <b>${esc(s.eng)}</b>.` : ''}</p>
-        <div class="row gap wrap"><button class="btn primary" data-a="again">🔁 Next line</button>
+        ${this.onEnd ? '<div class="row gap wrap"><button class="btn primary" data-a="next">▶ Next task</button></div>' : `<div class="row gap wrap"><button class="btn primary" data-a="again">🔁 Next line</button>
           <button class="btn" data-a="playon">▶ Play on vs the computer from here</button>
           ${this.mode === 'learn' ? '<button class="btn" data-a="practice">🎯 Practice it now</button>' : '<button class="btn" data-a="learn">📖 Learn mode</button>'}
           <a class="btn ghost" href="#/openings/${this.id}">← Opening page</a></div>
-        <p class="small muted">"Play on" starts a Coach game from this position, so you also learn the plans that follow.</p>`;
+        <p class="small muted">"Play on" starts a Coach game from this position, so you also learn the plans that follow.</p>`}`;
       h += this.lineHTML();
       panel.innerHTML = h;
       return;
@@ -700,7 +723,7 @@ export class OpeningTrainer {
       } else if (!this.note) h += '<div class="msg info">Your move: what is the theory move here?</div>';
     }
     h += `<p class="small muted">${this.mode === 'learn' ? 'Learn mode: follow the arrows. When the line feels familiar, switch to Practice.' : 'Practice: a wrong move is taken back — try again with 💡 a hint. Moves you needed help for come back sooner.'}</p>
-      <div class="row gap wrap"><a class="btn ghost" href="#/openings/${this.id}">← ${esc(this.meta.name)}</a>${this.mode === 'learn' ? '<button class="btn ghost" data-a="practice">🎯 Switch to Practice</button>' : '<button class="btn ghost" data-a="learn">📖 Switch to Learn</button>'}</div>`;
+      ${this.onEnd ? '' : `<div class="row gap wrap"><a class="btn ghost" href="#/openings/${this.id}">← ${esc(this.meta.name)}</a>${this.mode === 'learn' ? '<button class="btn ghost" data-a="practice">🎯 Switch to Practice</button>' : '<button class="btn ghost" data-a="learn">📖 Switch to Learn</button>'}</div>`}`;
     panel.innerHTML = h;
   }
 
@@ -719,14 +742,17 @@ export class OpeningTrainer {
 export async function statsHTML() {
   const o = S.op();
   const rows = Object.entries(o.prog);
-  if (!rows.length) return '<div class="card"><h3>📖 Openings</h3><p class="muted">No opening practised yet. <a href="#/openings">Open the Openings trainer</a>.</p></div>';
+  const tr = Object.values(o.traps || {}), pz = Object.values(o.puz || {}), wk = o.workouts || [];
+  const extra = `<div class="kv small"><span>🧩 Opening puzzles <b>${pz.reduce((a, x) => a + x.ok, 0)}</b> / ${pz.reduce((a, x) => a + x.n, 0)} solved</span>
+    <span>🪤 Traps mastered <b>${tr.filter((x) => x.last).length}</b> / ${TRAPS.length * 2}</span><span>⚡ Workouts <b>${wk.length}</b>${wk.length ? ` · last ${wk[wk.length - 1].ok}/${wk[wk.length - 1].n}` : ''}</span></div>`;
+  if (!rows.length) return `<div class="card"><h3>📖 Openings</h3>${extra}<p class="muted">No opening line practised yet. <a href="#/openings">Open the Openings trainer</a>.</p></div>`;
   let index = [];
   try { index = await loadIndex(); } catch { /* offline and never loaded */ }
   const nm = (id) => (index.find((x) => x.id === id) || { name: id }).name;
   const prac = o.sessions.filter((s) => s.mode === 'practice' && s.n);
   const ok = prac.reduce((a, s) => a + s.ok, 0), n = prac.reduce((a, s) => a + s.n, 0);
   return `<div class="card"><h3>📖 Openings</h3>
-    <div class="kv small"><span>Lines played <b>${o.sessions.length}</b></span><span>Practice first-try accuracy <b>${n ? pct(ok / n) : '—'}</b></span><span>Positions known <b>${rows.reduce((a, [, p]) => a + (p.known || 0), 0)}</b></span></div>
+    ${extra}<div class="kv small"><span>Lines played <b>${o.sessions.length}</b></span><span>Practice first-try accuracy <b>${n ? pct(ok / n) : '—'}</b></span><span>Positions known <b>${rows.reduce((a, [, p]) => a + (p.known || 0), 0)}</b></span></div>
     <div class="tbl-wrap"><table class="tbl"><tr><th>Opening</th><th>Side</th><th>Known</th><th>Main line</th><th>First try</th><th>Due</th><th>Last</th></tr>
     ${rows.sort((a, b) => b[1].t - a[1].t).map(([k, p]) => { const [id, c] = k.split(':'); return `<tr><td><a href="#/openings/${id}">${esc(nm(id))}</a></td><td>${c === 'w' ? '♔' : '♚'}</td>
       <td>${bar(p.m)} ${pct(p.m)} <span class="muted small">${p.known}/${p.tot}</span></td><td>${p.ml ? `${p.ml[0]}/${p.ml[1]}` : ''}</td><td>${p.n ? pct(p.ok / p.n) : '—'}</td><td>${dueOf(p) || ''}</td><td>${new Date(p.t).toLocaleDateString()}</td></tr>`; }).join('')}
