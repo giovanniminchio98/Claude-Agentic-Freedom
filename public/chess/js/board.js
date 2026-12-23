@@ -15,6 +15,7 @@ export class Board {
     this.arrows = [];
     this.showCoords = true;
     this.animMs = 220;
+    this.rotColor = null; // pieces of this colour are drawn upside down (two players facing each other)
 
     root.classList.add('cb');
     root.innerHTML = `
@@ -107,7 +108,7 @@ export class Board {
     let h = '';
     for (const [sq, pc] of Object.entries(this.pieces)) {
       const [x, y] = this.colRow(sq);
-      h += `<div class="pc ${pc}" data-sq="${sq}" style="left:${x * 12.5}%;top:${y * 12.5}%"></div>`;
+      h += `<div class="pc ${pc}${pc[0] === this.rotColor ? ' rot' : ''}" data-sq="${sq}" style="left:${x * 12.5}%;top:${y * 12.5}%"></div>`;
     }
     this.pcEl.innerHTML = h;
     if (animate && this.animMs > 0) {
@@ -115,7 +116,8 @@ export class Board {
       if (el) {
         const [fx, fy] = this.colRow(animate.from), [tx, ty] = this.colRow(animate.to);
         el.style.transition = 'none';
-        el.style.transform = `translate(${(fx - tx) * 100}%, ${(fy - ty) * 100}%)`;
+        const k = el.classList.contains('rot') ? -1 : 1; // upside-down pieces: their transform is rotated too
+        el.style.transform = `translate(${(fx - tx) * 100 * k}%, ${(fy - ty) * 100 * k}%)`;
         el.getBoundingClientRect();
         el.style.transition = `transform ${this.animMs}ms ease`;
         el.style.transform = '';
@@ -179,7 +181,8 @@ export class Board {
       if (drag.el) {
         drag.el.classList.add('dragging');
         drag.el.style.transition = 'none';
-        drag.el.style.transform = `translate(${dx}px, ${dy}px) scale(1.12)`;
+        const k = drag.el.classList.contains('rot') ? -1 : 1;
+        drag.el.style.transform = `translate(${dx * k}px, ${dy * k}px) scale(1.12)`;
       }
       const over = this.sqFromPoint(e.clientX, e.clientY);
       this.sqEl.querySelectorAll('.hover').forEach((d) => d.classList.remove('hover'));
@@ -221,7 +224,7 @@ export class Board {
     const [x] = this.colRow(to);
     const top = this.colRow(to)[1] === 0;
     this.promoEl.innerHTML = ['Q', 'N', 'R', 'B'].map((p, i) =>
-      `<div class="pc ${color}${p} promo-opt" data-p="${p.toLowerCase()}" style="left:${x * 12.5}%;top:${(top ? i : 7 - i) * 12.5}%"></div>`).join('');
+      `<div class="pc ${color}${p} promo-opt${color === this.rotColor ? ' rot' : ''}" data-p="${p.toLowerCase()}" style="left:${x * 12.5}%;top:${(top ? i : 7 - i) * 12.5}%"></div>`).join('');
     this.promoEl.classList.remove('hidden');
     const handler = (e) => {
       e.stopPropagation();

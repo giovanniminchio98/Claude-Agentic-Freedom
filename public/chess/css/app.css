@@ -301,3 +301,52 @@ b.due { color: var(--half); }
 .big-btn small { display: block; font-size: .75rem; font-weight: 400; opacity: .85; }
 .seg + .kv { margin-top: 12px; }
 .wk-head .progress { margin: 6px 0 0; }
+
+/* ---------- two players (#/duo) */
+.hidden { display: none !important; }
+.inp { width: 100%; background: var(--card2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 1rem; }
+.duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 16px; align-items: start; }
+.duo-main { width: min(100%, calc(100dvh - 230px)); min-width: 240px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
+.duo-row { display: flex; gap: 6px; align-items: stretch; }
+.duo .duo-bw { flex: 1 1 auto; width: auto; min-width: 0; }
+.evbar { flex: 0 0 12px; position: relative; background: #2a2a2a; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
+.evbar .evw { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #e8e8e8; transition: height .5s; }
+.evbar.flip { transform: rotate(180deg); }
+.duo.noscore .evbar, .duo.noscore .ps-score { display: none; }
+.cb .pc.rot { rotate: 180deg; }
+.pstrip { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px; font-size: .9rem; }
+.pstrip.turn { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.view-facing .pstrip[data-pos="top"] { transform: rotate(180deg); }
+.ps-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ps-dot { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #888; flex: 0 0 auto; }
+.ps-dot.w { background: #fff; } .ps-dot.b { background: #000; }
+.ps-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
+.ps-cap { font-size: .95rem; letter-spacing: -2px; color: var(--muted); white-space: nowrap; overflow: hidden; min-width: 0; }
+.ps-cap b { letter-spacing: 0; color: var(--text); margin-left: 4px; }
+.ps-sp { flex: 1; }
+.ps-score { font-weight: 800; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 6px; background: var(--card2); white-space: nowrap; }
+.ps-score.up { color: #7bd389; } .ps-score.down { color: #f08a8a; }
+.ps-clock { font-weight: 800; font-variant-numeric: tabular-nums; background: #111; color: #bbb; padding: 2px 8px; border-radius: 6px; font-size: 1.05rem; white-space: nowrap; }
+.ps-clock.run { background: #e8e8e8; color: #111; } .ps-clock.low.run { background: #c23030; color: #fff; }
+.ps-bot { display: flex; align-items: center; gap: 6px; margin-top: 4px; min-height: 34px; }
+.ps-msg { flex: 1; font-size: .85rem; line-height: 1.25; min-width: 0; }
+.ps-msg .thr { color: #f5a0a0; }
+.ps-b { padding: 6px 10px; flex: 0 0 auto; }
+.ps-b[disabled], .duo-ctl .btn[disabled] { opacity: .4; pointer-events: none; }
+.fb.blunder, .fb.mistake { color: #f5a0a0; } .fb.inaccuracy { color: #e8c868; } .fb.best, .fb.good { color: #7bd389; }
+.gbtns { display: inline-flex; gap: 6px; margin-top: 4px; } .gbtns .btn { padding: 5px 10px; }
+.duo-moves { max-height: 160px; overflow-y: auto; line-height: 1.9; margin: 8px 0; font-size: .92rem; }
+.mn { color: var(--muted); margin-right: 2px; }
+.mv2 { padding: 1px 4px; border-radius: 4px; cursor: pointer; }
+.mv2.cur { background: var(--accent2); color: #fff; }
+.mv2 i { font-style: normal; font-weight: 800; margin-left: 1px; }
+.mv2 i.ok { color: var(--accent); } .mv2 i.bad { color: var(--bad); } .mv2 i.mist { color: #f0874f; } .mv2 i.inacc { color: var(--half); }
+.duo-adv { font-size: 1.05rem; margin: 6px 0; }
+.duo-ctl .btn { padding: 7px 10px; }
+.duo-sum td, .duo-sum th { text-align: center; } .duo-sum td:first-child { text-align: left; }
+.duo-pl .seg button { min-width: 0; }
+@media (max-width: 900px) { .duo { grid-template-columns: 1fr; } }
+@media (orientation: landscape) and (max-height: 520px) {
+  .duo-main { width: min(100%, calc(100dvh - 150px)); min-width: 200px; }
+  .pstrip { padding: 3px 6px; font-size: .8rem; } .ps-bot { min-height: 28px; margin-top: 2px; } .ps-b { padding: 4px 8px; }
+}

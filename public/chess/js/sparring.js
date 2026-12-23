@@ -39,7 +39,7 @@ const TACTIC_TAGS = ['fork', 'pin', 'skewer', 'discoveredAttack', 'doubleCheck',
 // ---------------------------------------------------------------- opening names (Lichess chess-openings, CC0)
 let OPEN = null;
 const openings = () => (OPEN = OPEN || fetch('data/openings.json').then((r) => r.json()).catch(() => ({})));
-async function openingOf(moves) {
+export async function openingOf(moves) {
   const map = await openings();
   const c = new Chess();
   let name = null;
@@ -212,7 +212,7 @@ export function viewSparSetup(app) {
 }
 
 export function playTabs(cur) {
-  return `<div class="seg tabs"><a class="${cur === 'coach' ? 'on' : ''}" href="#/coach">🤖 Coach<small>stops you on mistakes</small></a><a class="${cur === 'spar' ? 'on' : ''}" href="#/spar">🥊 Sparring<small>adaptive bot, real games</small></a></div>`;
+  return `<div class="seg tabs"><a class="${cur === 'coach' ? 'on' : ''}" href="#/coach">🤖 Coach<small>stops you on mistakes</small></a><a class="${cur === 'spar' ? 'on' : ''}" href="#/spar">🥊 Sparring<small>adaptive bot, real games</small></a><a class="${cur === 'duo' ? 'on' : ''}" href="#/duo">👥 2 players<small>one iPad, live score</small></a></div>`;
 }
 
 // ---------------------------------------------------------------- the game (#/spar/play)

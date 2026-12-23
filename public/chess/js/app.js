@@ -7,6 +7,7 @@ import { makeSounds, unlock as unlockAudio, audioStatus } from './sound.js';
 import { startEngine, analyse, stopEngine, scoreFor, verdict, engineAvailable } from './engine.js';
 import { viewCoachSetup, CoachGame, winPct } from './coach.js';
 import { viewSparSetup, SparGame, playTabs, WEAK } from './sparring.js';
+import { viewDuoSetup, DuoGame } from './duo.js';
 import { viewOpenings, viewOpening, OpeningTrainer, statsHTML as opStatsHTML, loadIndex as loadOpIndex, loadPuz, puzStat, dueOf } from './openings.js';
 import { TrapTrainer, TRAPS, trapsFor, trapStat } from './traps.js';
 
@@ -760,7 +761,7 @@ async function route() {
   const [r, a, b, c, d] = parts;
   if (['set', 'smart', 'review'].includes(r)) localStorage.setItem(LAST_KEY, location.hash);
   updateResume(r);
-  const navKey = r === 'spar' ? 'coach' : ['openings', 'trap', 'workout'].includes(r) ? 'openings' : r === 'mine' || r === 'review' ? '' : r || '';
+  const navKey = r === 'spar' || r === 'duo' ? 'coach' : ['openings', 'trap', 'workout'].includes(r) ? 'openings' : r === 'mine' || r === 'review' ? '' : r || '';
   document.querySelectorAll('.nav a').forEach((x) => x.classList.toggle('on', (x.getAttribute('href') || '').replace('#/', '') === navKey));
   window.scrollTo(0, 0);
   try {
@@ -794,6 +795,13 @@ async function route() {
         return app.insertAdjacentHTML('afterbegin', playTabs('coach'));
       }
       const game = new (r === 'spar' ? SparGame : CoachGame)(app, { SND, applyBoardSettings });
+      current = game;
+      document.onkeydown = (e) => game.key(e);
+      return;
+    }
+    if (r === 'duo') {
+      if (a !== 'play') return viewDuoSetup(app);
+      const game = new DuoGame(app, { SND, applyBoardSettings });
       current = game;
       document.onkeydown = (e) => game.key(e);
       return;
@@ -848,6 +856,7 @@ async function viewHome() {
         <a class="btn block" href="#/levels">📚 Train by level & theme <span class="small">— 800 → 2400</span></a>
         <a class="btn block" href="#/spar">🥊 Sparring <span class="small">— real games vs a bot that follows your level (${S.spar().level != null ? S.spar().level : 'new'})</span></a>
         <a class="btn block" href="#/coach">🤖 Play with a coach <span class="small">— it stops you when you blunder</span></a>
+        <a class="btn block" href="#/duo">👥 Two players <span class="small">— play a friend on one iPad, with live score and suggestions</span></a>
         <a class="btn block" href="#/openings">📖 Openings <span class="small">— learn the main openings move by move, White & Black</span></a>
         <a class="btn block" href="#/workout">⚡ Opening workout <span class="small">— 8 quick tasks: theory, opening tactics, traps</span></a>
         <a class="btn block" href="#/test">🎯 Test my skills <span class="small">— placement test, timed rush, exams</span></a>
