@@ -309,9 +309,12 @@ b.due { color: var(--half); }
 .duo-main { width: min(100%, calc(100dvh - 230px)); min-width: 240px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
 .duo-row { display: flex; gap: 6px; align-items: stretch; }
 .duo .duo-bw { flex: 1 1 auto; width: auto; min-width: 0; }
-.evbar { flex: 0 0 12px; position: relative; background: #2a2a2a; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
+.evbar { flex: 0 0 22px; position: relative; background: #2a2a2a; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
 .evbar .evw { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; background: #e8e8e8; transition: height .5s; }
-.evbar.flip { transform: rotate(180deg); }
+.evbar.flip { background: #e8e8e8; } .evbar.flip .evw { background: #2a2a2a; }
+.evn { position: absolute; left: 0; right: 0; text-align: center; font-size: 9px; font-weight: 800; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 1; }
+.evn.at-bot { bottom: 4px; } .evn.at-top { top: 4px; }
+.evn.on-w { color: #222; } .evn.on-b { color: #eee; }
 .duo.noscore .evbar, .duo.noscore .ps-score { display: none; }
 .cb .pc.rot { rotate: 180deg; }
 .pstrip { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px; font-size: .9rem; }
@@ -395,9 +398,9 @@ b.due { color: var(--half); }
 /* ---------- eval bar in Coach / Sparring (Settings → Eval bar) */
 .cg-ev { display: none; }
 .play.ev-on .cg-ev { display: block; }
-.play.ev-on .board-wrap { width: min(calc(100% - 178px), calc(100dvh - 200px)); }
-@media (max-width: 900px) { .play.ev-on .board-wrap { width: min(calc(100% - 178px), calc(100dvh - 230px)); } }
-@media (max-width: 600px) { .play.ev-on .board-wrap { width: calc(100% - 104px); } .play.ev-on .cg-ev { flex-basis: 10px; } }
+.play.ev-on .board-wrap { width: min(calc(100% - 188px), calc(100dvh - 200px)); }
+@media (max-width: 900px) { .play.ev-on .board-wrap { width: min(calc(100% - 188px), calc(100dvh - 230px)); } }
+@media (max-width: 600px) { .play.ev-on .board-wrap { width: calc(100% - 112px); } .play.ev-on .cg-ev { flex-basis: 20px; } .evn { font-size: 8px; } }
 @media (orientation: landscape) and (max-height: 520px) { .play.ev-on .board-wrap { width: calc(100dvh - 118px); } }
 
 /* ---------- app styles: light and minimal */

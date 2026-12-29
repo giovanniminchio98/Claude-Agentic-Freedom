@@ -14,7 +14,7 @@ import { explainMove, NAME } from './explain.js';
 import { analyse, stopEngine, startEngine, engineAvailable, scoreFor } from './engine.js';
 import { winPct, moveAcc, CLS, RANK, esc, dests, kingInCheck, uciOf, mvArgs, sanLabel, pvSan, clean } from './coach.js';
 import { playTabs, threatsAgainst, openingOf } from './sparring.js';
-import { Report, bindReport, evOf, putEv, lastBadges, classifyAll, badgeHTML, loadBook } from './report.js';
+import { Report, bindReport, evOf, putEv, paintBar, lastBadges, classifyAll, badgeHTML, loadBook } from './report.js';
 
 const KEY = 'chesspuzzles.duo';
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -774,12 +774,7 @@ export class DuoGame {
 
   renderScore(e = this.viewPly == null ? this.curEv() : undefined) {
     const show = this.live_();
-    const evw = $('.evw', this.el);
-    if (e !== undefined && evw) {
-      const wp = e ? (e.m === 0 ? (e.s > 0 ? 100 : 0) : winPct(e.s)) : null;
-      if (wp != null) evw.style.height = `${show ? wp : 50}%`;
-      $('.evbar', this.el).classList.toggle('flip', this.board.orientation === 'b');
-    }
+    if (e !== undefined) paintBar($('.evbar', this.el), e, this.board.orientation === 'b', show);
     if (e === undefined) return;
     for (const c of ['w', 'b']) {
       const el = this.el.querySelector(`.ps-score[data-c="${c}"]`);

@@ -294,4 +294,24 @@ export function lastBadges(fen0, moves, ev, only = null) {
 
 // eval bar fill (White's share, 0–100) for an ev entry
 export const barPct = (e) => (!e ? null : e.m === 0 ? (e.draw ? 50 : e.s > 0 ? 100 : 0) : winPct(e.s));
+// paints an eval bar: white part from White's side, and the number on the side that is better
+export function paintBar(bar, e, flip, show = true) {
+  if (!bar) return;
+  bar.classList.toggle('flip', !!flip);
+  const w = show ? barPct(e) : 50;
+  if (w == null) return;
+  bar.querySelector('.evw').style.height = `${flip ? 100 - w : w}%`; // flipped: the bottom part is Black's
+  let n = bar.querySelector('.evn');
+  if (!n) { n = document.createElement('span'); n.className = 'evn'; bar.appendChild(n); }
+  const white = !e || (e.m === 0 ? e.s >= 0 : e.s >= 0);
+  n.textContent = show && e ? barText(e) : '';
+  n.className = `evn ${white ? 'on-w' : 'on-b'} ${white !== !!flip ? 'at-bot' : 'at-top'}`;
+  bar.title = !e ? '' : `${e.m === 0 ? (e.draw ? 'draw' : 'game over') : e.m != null ? `mate in ${Math.abs(e.m)}` : `${e.s > 0 ? '+' : ''}${(e.s / 100).toFixed(1)}`} (White's view)`;
+}
+const barText = (e) => {
+  if (e.m === 0) return e.draw ? '½' : e.s > 0 ? '1-0' : '0-1';
+  if (e.m != null) return `M${Math.abs(e.m)}`;
+  const v = Math.abs(e.s) / 100;
+  return v >= 9.95 ? String(Math.round(v)) : v.toFixed(1);
+};
 export const evText = (e) => (!e ? '' : e.m === 0 ? (e.draw ? '½' : '#') : e.m != null ? `M${Math.abs(e.m)}` : (Math.abs(e.s) / 100).toFixed(1));

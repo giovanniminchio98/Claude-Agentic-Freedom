@@ -7,7 +7,7 @@ import { Board } from './board.js';
 import { explainMove, NAME } from './explain.js';
 import * as S from './store.js';
 import { analyse, stopEngine, startEngine, scoreFor, verdict, engineAvailable } from './engine.js';
-import { Report, bindReport, evOf, putEv, terminalEv, lastBadges, barPct, loadBook, classifyAll, badgeHTML } from './report.js';
+import { Report, bindReport, evOf, putEv, terminalEv, lastBadges, paintBar, loadBook, classifyAll, badgeHTML } from './report.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -211,9 +211,8 @@ export class CoachGame {
     const bar = $('.cg-ev', this.el);
     if (!bar || !S.get().settings.evalBar) return;
     const e = this.g.ev[ply] || (this.viewPly == null ? this.g.ev[ply - 1] : null);
-    const w = barPct(e);
-    bar.classList.toggle('flip', this.board.orientation === 'b');
-    if (w != null) { $('.evw', bar).style.height = `${w}%`; bar.title = `${e.m === 0 ? 'game over' : e.m != null ? `mate in ${Math.abs(e.m)}` : `${e.s > 0 ? '+' : ''}${(e.s / 100).toFixed(1)}`} (White's view)`; }
+    if (e) paintBar(bar, e, this.board.orientation === 'b');
+    else bar.classList.toggle('flip', this.board.orientation === 'b');
   }
 
   applySettings() {
