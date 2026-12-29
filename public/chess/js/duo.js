@@ -224,7 +224,7 @@ export class DuoGame {
 
   destroy() { this.dead = true; this.atok = Symbol(); clearInterval(this.timer); clearTimeout(this.flipT); stopEngine(); if (this.state !== 'over') this.pauseClock(true); }
   save() { saveDuo(this.g); }
-  applySettings() { this.applyBoard(this.board); if (this.viewPly == null) this.show(); }
+  applySettings() { this.applyBoard(this.board); this.renderMoves(); if (this.viewPly == null) this.show(); else this.showPly(this.viewPly); }
   name(c) { return this.g.p[c].name; }
   help(c) { return this.g.p[c].help; }
   live_() { return this.g.score === 'live' || this.state === 'over'; }
@@ -626,7 +626,7 @@ export class DuoGame {
       const mv = c.move(mvArgs(this.g.moves[i]));
       this.board.setPosition(c.board(), { lastMove: [mv.from, mv.to], check: kingInCheck(c) });
       this.board.setArrows([]);
-      this.board.setBadges(lastBadges(this.g.fen0, this.g.moves, this.g.ev, i));
+      this.board.setBadges(S.get().settings.badges ? lastBadges(this.g.fen0, this.g.moves, this.g.ev, i) : []);
     }
     const e = m && RANK[m.cls] >= 1 ? this.g.ev[i] : this.g.ev[i + 1];
     this.renderScore(e || null);

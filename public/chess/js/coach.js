@@ -204,7 +204,8 @@ export class CoachGame {
   }
   pruneEv() { for (const k of Object.keys(this.g.ev)) if (+k > this.g.moves.length) delete this.g.ev[k]; }
   showBadges() {
-    if (!S.get().settings.badges || this.viewPly != null || !this.board) return;
+    if (!this.board || this.viewPly != null) return;
+    if (!S.get().settings.badges) { this.board.setBadges([]); return; }
     this.board.setBadges(lastBadges(new Chess().fen(), this.g.moves, this.g.ev));
   }
   updateBar(ply = this.viewPly != null ? this.viewPly + 1 : this.g.moves.length) {
@@ -218,7 +219,10 @@ export class CoachGame {
   applySettings() {
     this.applyBoard(this.board);
     $('.play', this.el).classList.toggle('ev-on', !!S.get().settings.evalBar);
-    if (this.g && this.chess) { this.updateBar(); if (this.viewPly == null) this.showBadges(); }
+    if (this.g && this.chess) {
+      this.updateBar(); this.renderMoves(); // move list symbols follow the "Move badges" setting
+      if (this.viewPly == null) this.showBadges(); else this.showPly(this.viewPly);
+    }
     $('.board-area', this.el).classList.toggle('flip', S.get().settings.boardSide === 'right');
   }
   destroy() { this.dead = true; this.tok = Symbol(); stopEngine(); }
@@ -614,7 +618,7 @@ export class CoachGame {
       const mv = c.move(mvArgs(this.g.moves[i]));
       this.board.setPosition(c.board(), { lastMove: [mv.from, mv.to], check: kingInCheck(c) });
       this.board.setArrows([]);
-      this.board.setBadges(lastBadges(new Chess().fen(), this.g.moves, this.g.ev, i));
+      this.board.setBadges(S.get().settings.badges ? lastBadges(new Chess().fen(), this.g.moves, this.g.ev, i) : []);
     }
     this.updateBar(i + 1);
     this.renderMoves();
