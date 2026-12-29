@@ -538,7 +538,11 @@ export class CoachGame {
   startReport() {
     if (this.rep) return;
     const opp = this.oppName();
+    const st = S.get(), you = this.g.myPrior != null ? this.g.myPrior : st.grating != null ? st.grating : st.rating;
+    const them = this.me === 'w' ? 'b' : 'w';
     this.rep = new Report({ moves: this.g.moves, ev: this.g.ev, names: { w: this.me === 'w' ? 'You' : opp, b: this.me === 'b' ? 'You' : opp }, sides: [this.me],
+      priors: { [this.me]: Math.round(you), [them]: Math.round(this.g.elo || MAX_ELO) },
+      result: () => (this.g.result === 'win' ? this.me : this.g.result === 'loss' ? them : this.g.result === 'draw' ? 'd' : null),
       onUpdate: () => {
         this.save();
         if (this.rep.done) this.storeAcc();
@@ -562,6 +566,7 @@ export class CoachGame {
     st.coachGames = st.coachGames || [];
     // a game counts for your game rating once you have made a few moves
     const rated = g.moves.length >= 6 || res !== 'loss';
+    g.myPrior = Math.round(st.grating != null ? st.grating : st.rating); // your rating before this game, for the report's estimate
     const d = rated ? S.rateGame(g.elo || MAX_ELO, res === 'win' ? 1 : res === 'draw' ? 0.5 : 0) : 0;
     g.rdiff = d; g.recT = Date.now(); this.save();
     st.coachGames.push({ t: g.recT, elo: g.elo, color: g.color, res, reason, acc: sum.acc, n: sum.n, moves: g.moves.length, r: st.grating, d, rated });

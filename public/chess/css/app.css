@@ -379,6 +379,7 @@ b.due { color: var(--half); }
 .rep-v { font-size: 1.45rem; font-weight: 800; font-variant-numeric: tabular-nums; }
 .rep-l { color: var(--muted); font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; }
 .rep-prog { grid-column: 1 / -1; text-align: left; }
+.rep-note { grid-column: 1 / -1; text-align: center; margin-top: 2px; }
 .rep-h { margin: 0 0 4px; font-size: 1.05rem; }
 .rep-sub { font-size: .82rem; color: var(--muted); margin: 8px 0 2px; }
 .rep-who { font-weight: 700; margin-top: 10px; }

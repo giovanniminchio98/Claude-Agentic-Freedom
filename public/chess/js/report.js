@@ -136,6 +136,28 @@ export function gameRating(acc) {
   return 2850;
 }
 
+// Estimated rating for one game, per side.
+// With known strengths (Coach, Sparring) the most reliable starting point is the opponent's rating: you
+// then move up or down by how much more or less accurate you were than them in this same game (same
+// positions, same engine), plus a little for the result. Accuracy alone (the table above) is a second,
+// smaller voice that grows with the length of the game. With nothing known (Two players) the table is all we have.
+export function estimateRatings(acc, n, priors, result) {
+  const out = { w: null, b: null, anchored: false };
+  for (const side of ['w', 'b']) {
+    const o = side === 'w' ? 'b' : 'w';
+    if (acc[side] == null || n[side] < 5) continue;
+    const byAcc = gameRating(acc[side]);
+    const opp = priors ? priors[o] : null;
+    if (opp == null || acc[o] == null) { out[side] = byAcc; continue; }
+    const diff = Math.max(-300, Math.min(300, 20 * (acc[side] - acc[o]))); // ~20 points per accuracy point
+    const res = !result || result === 'd' ? 0 : result === side ? 40 : -40;
+    const w = Math.min(0.4, 0.15 + n[side] / 200); // longer game → its accuracy says more
+    out[side] = Math.max(100, Math.round(((opp + diff + res) * (1 - w) + byAcc * w) / 50) * 50);
+    out.anchored = true;
+  }
+  return out;
+}
+
 const TACTICS = ['fork', 'pin', 'skewer', 'discoveredAttack', 'doubleCheck', 'hangingPiece', 'sacrifice', 'trappedPiece', 'deflection', 'attraction'];
 function phaseTheme(c, ply) {
   const pcs = c.board().flat().filter((p) => p && p.type !== 'k' && p.type !== 'p');
@@ -184,7 +206,7 @@ export function training(fen0, moves, ev, cls, mover) {
   return { needs: top(needs, 4), nailed: top(nailed, 5) };
 }
 
-export function summarize(fen0, moves, ev) {
+export function summarize(fen0, moves, ev, priors = null, result = null) {
   const cls = classifyAll(fen0, moves, ev);
   const out = { cls, acc: {}, rating: {}, count: {}, n: {} };
   // how sharp the position was around each move: spread of White's winning chances nearby
@@ -199,17 +221,20 @@ export function summarize(fen0, moves, ev) {
     out.n[side] = own.length;
     const a = combineAcc(own.map((k) => moveAcc(k.drop)), own.map((k) => weightOf(cls.indexOf(k))));
     out.acc[side] = a == null ? null : Math.round(a * 10) / 10;
-    out.rating[side] = out.acc[side] != null && own.length >= 5 ? gameRating(out.acc[side]) : null;
     out[side] = training(fen0, moves, ev, cls, side);
   }
+  const est = estimateRatings(out.acc, out.n, priors, result);
+  out.rating = { w: est.w, b: est.b };
+  out.anchored = est.anchored;
   return out;
 }
 
 // ---------------------------------------------------------------- analysis of the whole game (positions the game did not analyse)
 export class Report {
   // names: {w, b}; sides: players who get training advice; onUpdate(); isDead()
-  constructor({ fen0 = START, moves, ev, names, sides = ['w', 'b'], onUpdate = () => {}, isDead = () => false }) {
-    Object.assign(this, { fen0, moves, ev, names, sides, onUpdate, isDead });
+  // priors: known ratings {w, b} (null when unknown); result(): 'w' | 'b' | 'd' | null — both for the rating estimate
+  constructor({ fen0 = START, moves, ev, names, sides = ['w', 'b'], onUpdate = () => {}, isDead = () => false, priors = null, result = null }) {
+    Object.assign(this, { fen0, moves, ev, names, sides, onUpdate, isDead, priors, result });
     this.total = moves.length + 1;
     this.done = false;
     this.sum = null;
@@ -241,7 +266,7 @@ export class Report {
     this.sum = null;
     this.onUpdate();
   }
-  summary() { return (this.sum = this.sum || summarize(this.fen0, this.moves, this.ev)); }
+  summary() { return (this.sum = this.sum || summarize(this.fen0, this.moves, this.ev, this.priors, typeof this.result === 'function' ? this.result() : this.result)); }
 
   html() {
     const s = this.summary(), N = this.names;
@@ -252,7 +277,10 @@ export class Report {
       <div class="rep-vs">vs</div>
       <div class="rep-p"><div class="av b">♚</div><div class="rep-n">${esc(N.b)}</div></div>
       <div class="rep-v">${pct(s.acc.w)}</div><div class="rep-l">Accuracy</div><div class="rep-v">${pct(s.acc.b)}</div>
-      <div class="rep-v">${s.rating.w || '—'}</div><div class="rep-l">Game rating</div><div class="rep-v">${s.rating.b || '—'}</div>
+      <div class="rep-v">${s.rating.w || '—'}</div><div class="rep-l">Est. rating</div><div class="rep-v">${s.rating.b || '—'}</div>
+      <div class="rep-note small muted">${s.rating.w || s.rating.b ? `Estimated from this game only — ${s.anchored
+        ? 'how accurate each side was compared with the other, starting from the known level of the opponent'
+        : 'from accuracy alone, so take it as a rough guide'}.` : 'No rating estimate: it needs at least 5 moves per player after the opening.'}</div>
       ${this.done ? '' : `<div class="rep-prog"><div class="small muted">Analysing the game… ${p}/${this.total}</div><div class="progress"><div style="width:${(p / this.total) * 100}%"></div></div></div>`}
     </div>`;
     h += '<div class="rep-box"><h3 class="rep-h">Recommended training</h3>';
