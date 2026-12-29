@@ -41,6 +41,16 @@ export const KINDS = [
 const KIND = Object.fromEntries(KINDS.map((k) => [k[0], k]));
 export const badgeHTML = (cls, mini = false) => (KIND[cls] ? `<span class="bdg k-${cls}${mini ? ' mini' : ''}" title="${KIND[cls][2]}">${KIND[cls][1]}</span>` : '');
 export const kindLabel = (cls) => (KIND[cls] ? KIND[cls][2] : cls);
+// the great moves of one side (genius and smart), as [ply, cls], for the key moments
+export function greatMoves(cls, side) {
+  const out = [];
+  cls.forEach((k, i) => { if (k && k.mover === side && (k.cls === 'genius' || k.cls === 'smart')) out.push([i, k.cls]); });
+  return out.sort((a, b) => (a[1] === b[1] ? 0 : a[1] === 'genius' ? -1 : 1)).slice(0, 3);
+}
+export const GREAT_WHY = {
+  genius: 'A sacrifice that works: you gave up material and the position still holds or wins.',
+  smart: 'The only good move here: every other move was clearly worse.',
+};
 
 // ---------------------------------------------------------------- opening book (named positions, Lichess chess-openings, CC0)
 let BOOK = null, bookP = null;

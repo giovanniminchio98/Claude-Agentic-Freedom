@@ -14,7 +14,7 @@ import { explainMove, NAME } from './explain.js';
 import { analyse, stopEngine, startEngine, engineAvailable, scoreFor } from './engine.js';
 import { winPct, moveAcc, CLS, RANK, esc, dests, kingInCheck, uciOf, mvArgs, sanLabel, pvSan, clean } from './coach.js';
 import { playTabs, threatsAgainst, openingOf } from './sparring.js';
-import { Report, bindReport, evOf, putEv, paintBar, lastBadges, classifyAll, badgeHTML, loadBook } from './report.js';
+import { Report, bindReport, evOf, putEv, paintBar, lastBadges, classifyAll, badgeHTML, loadBook, greatMoves, kindLabel, GREAT_WHY } from './report.js';
 
 const KEY = 'chesspuzzles.duo';
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -892,17 +892,23 @@ export class DuoGame {
           ${g.ev[vi] && g.ev[vi].pv.length ? `<br><span class="muted">Engine line: ${esc(pvSan(fen, g.ev[vi].pv, 6))}</span>` : ''}</div>`;
       } else if (m) h += `<div class="msg ${m.cls === 'best' ? 'good' : 'info'}">${esc(sanLabel(fen, m.u))} — ${m.cls === 'best' ? '★ the best move' : '✓ a good move'}.</div>`;
     }
-    // key moments for each player: the biggest drops
+    // key moments for each player: the biggest drops, and the great moves (genius / smart) from the report
+    const rc = this.rep ? this.rep.summary().cls : [];
     for (const c of ['w', 'b']) {
       const list = [];
       for (let i = 0; i < n; i++) { const m = this.mark(i); if (m && m.mover === c && RANK[m.cls] >= 2) list.push([i, m]); }
       list.sort((a, b) => b[1].drop - a[1].drop);
-      const top = list.slice(0, 3).sort((a, b) => a[0] - b[0]);
+      const top = [...list.slice(0, 3), ...greatMoves(rc, c).map(([i, cls]) => [i, null, cls])].sort((a, b) => a[0] - b[0]);
       h += `<h3>${c === 'w' ? '♔' : '♚'} ${esc(this.name(c))}: key moments</h3>`;
-      h += top.length ? `<div class="steps">${top.map(([i, m]) => {
+      h += top.length ? `<div class="steps">${top.map(([i, m, gc]) => {
         const fen = this.fenAt(i);
-        const [, , sym] = CLS.find(([x]) => x === m.cls);
-        return `<div class="step ${i === vi ? 'cur' : ''}" data-ply="${i}"><div class="san">${esc(sanLabel(fen, m.u))} ${sym}</div>
+        if (gc) {
+          const u = this.g.moves[i];
+          return `<div class="step great ${i === vi ? 'cur' : ''}" data-ply="${i}"><div class="san">${badgeHTML(gc)} ${esc(sanLabel(fen, u))} · ${kindLabel(gc)}</div>
+            <div class="why">${GREAT_WHY[gc]} ${esc(clean(explainMove(fen, u, true).text))}</div></div>`;
+        }
+        const k = rc[i] && RANK[rc[i].cls] >= 2 ? rc[i].cls : m.cls;
+        return `<div class="step ${i === vi ? 'cur' : ''}" data-ply="${i}"><div class="san">${badgeHTML(k)} ${esc(sanLabel(fen, m.u))} · ${kindLabel(k)}</div>
           <div class="why">Better: <b>${esc(sanLabel(fen, m.best))}</b>. ${esc(clean(explainMove(fen, m.best, true).text))}</div></div>`;
       }).join('')}</div>` : `<p class="small">${done < n + 1 ? 'Still analysing…' : 'No real mistakes — well played! 🎉'}</p>`;
     }

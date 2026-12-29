@@ -10,6 +10,7 @@ import { THEMES } from './themes.js';
 import { explainMove, NAME } from './explain.js';
 import { startEngine, engineAvailable, scoreFor } from './engine.js';
 import { CoachGame, loadGame, saveGame, winPct, RANK, CLS, esc, sanLabel, mvArgs, clean, kingInCheck } from './coach.js';
+import { greatMoves, badgeHTML, kindLabel, GREAT_WHY } from './report.js';
 
 const KEY = 'chesspuzzles.spar';
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -438,6 +439,9 @@ export class SparGame extends CoachGame {
       .filter((x) => RANK[x.m.cls] >= 1 || (x.o && !x.o.found))
       .sort((a, b) => (b.m.drop + (b.o && !b.o.found ? 10 : 0)) - (a.m.drop + (a.o && !a.o.found ? 10 : 0))).slice(0, 3)
       .sort((a, b) => a.p - b.p);
+    // great moves (genius / smart) from the game report, next to the mistakes
+    const rc = this.rep ? this.rep.summary().cls : [];
+    const great = greatMoves(rc, this.me);
     const d = g.levelAfter != null ? g.levelAfter - Math.round(g.elo) : 0;
     const res = g.result === 'win' ? 'You won' : g.result === 'loss' ? 'You lost' : 'Draw';
     const opps = Object.values(g.opps);
@@ -449,12 +453,19 @@ export class SparGame extends CoachGame {
     if (vm && vm.best && RANK[vm.cls] >= 1) h += `<div class="msg hint">${this.explain(vm)}<br><b>Better: ${esc(sanLabel(vm.fen, vm.best))}</b> (green). ${this.betterWhy(vm)}</div>`;
     else if (this.viewPly != null && g.opps[this.viewPly]) { const o = g.opps[this.viewPly]; h += `<div class="msg ${o.found ? 'good' : 'hint'}">⚡ ${o.found ? 'You found the winning move here.' : `Missed chance: <b>${esc(sanLabel(g.marks[this.viewPly].fen, o.best))}</b> was winning.`}</div>`; }
     h += '<h3>🔑 Key moments</h3>';
-    h += moments.length ? `<div class="steps">${moments.map(({ p, m, o }) => {
-      const sym = RANK[m.cls] >= 1 ? CLS.find(([k]) => k === m.cls)[2] : '⚡';
+    const items = [...moments.map((x) => ({ ...x, great: null })), ...great.filter(([p]) => g.marks[p]).map(([p, cls]) => ({ p, m: g.marks[p], o: null, great: cls }))]
+      .sort((a, b) => a.p - b.p);
+    h += items.length ? `<div class="steps">${items.map(({ p, m, o, great: gc }) => {
+      if (gc) {
+        return `<div class="step mine great ${p === this.viewPly ? 'cur' : ''}" data-ply="${p}"><div class="san">${badgeHTML(gc)} ${esc(sanLabel(m.fen, m.u))} · ${kindLabel(gc)}</div>
+          <div class="why">${GREAT_WHY[gc]} ${esc(clean(explainMove(m.fen, m.u, true).text))}</div></div>`;
+      }
+      const k = rc[p] && RANK[rc[p].cls] >= 1 ? rc[p].cls : RANK[m.cls] >= 1 ? m.cls : null; // the report's verdict when it has one
+      const sym = k ? `${badgeHTML(k)} ` : '⚡ ';
       const why = clean(explainMove(m.fen, (o && !o.found ? o.best : m.best), true).text);
-      return `<div class="step mine ${p === this.viewPly ? 'cur' : ''}" data-ply="${p}"><div class="san">${esc(sanLabel(m.fen, m.u))} ${sym}${m.weak ? ` · ${esc(WEAK[m.weak][0])}` : ''}${o && !o.found ? ' · missed chance' : ''}</div>
+      return `<div class="step mine ${p === this.viewPly ? 'cur' : ''}" data-ply="${p}"><div class="san">${sym}${esc(sanLabel(m.fen, m.u))}${k ? ` · ${kindLabel(k)}` : ''}${m.weak ? ` · ${esc(WEAK[m.weak][0])}` : ''}${o && !o.found ? ' · missed chance' : ''}</div>
         <div class="why">Better: <b>${esc(sanLabel(m.fen, o && !o.found ? o.best : m.best))}</b>. ${esc(why)}${m.weak ? `<br><i>${esc(WEAK[m.weak][1])}</i>` : ''}</div></div>`;
-    }).join('')}</div><p class="small muted">Tap a moment to see it: red = your move, green = the better one.</p>` : '<p>No real mistakes — great game! 🎉</p>';
+    }).join('')}</div><p class="small muted">Tap a moment to see it on the board: for a mistake, red = your move and green = the better one.</p>` : '<p>No real mistakes — great game! 🎉</p>';
     h += `<div class="kv small"><span>★ <b>${sum.n.best}</b></span><span>✓ <b>${sum.n.good}</b></span><span>?! <b>${sum.n.inaccuracy}</b></span><span>? <b>${sum.n.mistake}</b></span><span>?? <b>${sum.n.blunder}</b></span>
       <span>🛡 threat checks <b>${g.qok}/${g.qn}</b></span><span>⚡ chances found <b>${opps.filter((o) => o.found).length}/${opps.length}</b></span></div>`;
     if (g.puzzles) h += `<div class="msg info">🧩 <b>${g.puzzles}</b> ${g.puzzles === 1 ? 'mistake was' : 'of your mistakes were'} saved as puzzles. They come back in your Review tomorrow — or <a href="#/mine">practise them now</a>.</div>`;
