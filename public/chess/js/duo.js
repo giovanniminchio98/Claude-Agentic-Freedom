@@ -800,7 +800,7 @@ export class DuoGame {
 
   movesHTML() {
     const c = new Chess(this.g.fen0);
-    const showMarks = this.live_();
+    const showMarks = this.live_() && S.get().settings.badges;
     const cls = showMarks ? classifyAll(this.g.fen0, this.g.moves, this.g.ev) : [];
     let h = '';
     this.g.moves.forEach((u, i) => {

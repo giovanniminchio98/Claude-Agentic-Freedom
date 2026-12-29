@@ -7,7 +7,7 @@ import { Board } from './board.js';
 import { explainMove, NAME } from './explain.js';
 import * as S from './store.js';
 import { analyse, stopEngine, startEngine, scoreFor, verdict, engineAvailable } from './engine.js';
-import { Report, bindReport, evOf, putEv, terminalEv, lastBadges, paintBar, loadBook, classifyAll, badgeHTML } from './report.js';
+import { Report, bindReport, evOf, putEv, terminalEv, lastBadges, paintBar, loadBook, classifyAll, badgeHTML, combineAcc } from './report.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -36,7 +36,7 @@ const PAUSE_AT = { blunder: 3, normal: 2, strict: 1 };
 
 // winning chances (0–100) for a score in centipawns (mate scores come as ±10000)
 export const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-2000, Math.min(2000, cp)))) - 1);
-export const moveAcc = (drop) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669));
+export const moveAcc = (drop) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.075 * drop) - 3.1669)); // same as report.js
 
 export function dests(chess) {
   const m = new Map();
@@ -539,9 +539,22 @@ export class CoachGame {
     if (this.rep) return;
     const opp = this.oppName();
     this.rep = new Report({ moves: this.g.moves, ev: this.g.ev, names: { w: this.me === 'w' ? 'You' : opp, b: this.me === 'b' ? 'You' : opp }, sides: [this.me],
-      onUpdate: () => { this.save(); if (this.state === 'over' && !this.dead) { this.renderPanel(); if (this.viewPly == null) this.showBadges(); } },
+      onUpdate: () => {
+        this.save();
+        if (this.rep.done) this.storeAcc();
+        if (this.state === 'over' && !this.dead) { this.renderPanel(); if (this.viewPly == null) this.showBadges(); } },
       isDead: () => this.dead });
     this.rep.run();
+  }
+
+  // the game list keeps the report's accuracy once it is ready
+  storeAcc() {
+    const acc = this.summary().acc, t = this.g.recT, st = S.get();
+    if (!t) return;
+    for (const list of [st.coachGames, st.spar && st.spar.games]) {
+      const rec = (list || []).find((x) => x.t === t);
+      if (rec && rec.acc !== acc) { rec.acc = acc; S.save(); }
+    }
   }
 
   recordResult(res, reason, sum) {
@@ -550,21 +563,23 @@ export class CoachGame {
     // a game counts for your game rating once you have made a few moves
     const rated = g.moves.length >= 6 || res !== 'loss';
     const d = rated ? S.rateGame(g.elo || MAX_ELO, res === 'win' ? 1 : res === 'draw' ? 0.5 : 0) : 0;
-    g.rdiff = d; this.save();
-    st.coachGames.push({ t: Date.now(), elo: g.elo, color: g.color, res, reason, acc: sum.acc, n: sum.n, moves: g.moves.length, r: st.grating, d, rated });
+    g.rdiff = d; g.recT = Date.now(); this.save();
+    st.coachGames.push({ t: g.recT, elo: g.elo, color: g.color, res, reason, acc: sum.acc, n: sum.n, moves: g.moves.length, r: st.grating, d, rated });
     if (st.coachGames.length > 200) st.coachGames.splice(0, st.coachGames.length - 200);
     S.save();
   }
 
   summary() {
     const n = { best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
-    let accSum = 0, cnt = 0;
+    const accs = [];
     for (const m of Object.values(this.g.marks)) {
       const cls = m.first || m.cls;
       n[cls]++;
-      accSum += moveAcc(m.firstDrop != null ? m.firstDrop : m.drop); cnt++;
+      accs.push(moveAcc(m.firstDrop != null ? m.firstDrop : m.drop));
     }
-    return { n, acc: cnt ? Math.round(accSum / cnt) : 100 };
+    // once the full report is in, its accuracy (every move analysed, book moves left out) is the one we show
+    const r = this.rep && this.rep.done ? this.rep.summary().acc[this.me] : null;
+    return { n, acc: r != null ? Math.round(r) : accs.length ? Math.round(combineAcc(accs)) : 100 };
   }
 
   showPop(res, reason, sum) {
@@ -699,20 +714,17 @@ export class CoachGame {
   renderMoves() {
     const el = $('.moves', this.el);
     const c = new Chess();
-    const q = classifyAll(new Chess().fen(), this.g.moves, this.g.ev);
+    // move-quality symbols only when "Move badges" is on in Settings
+    const q = S.get().settings.badges ? classifyAll(new Chess().fen(), this.g.moves, this.g.ev) : null;
     el.innerHTML = this.g.moves.map((u, i) => {
       const num = c.moveNumber(), w = c.turn() === 'w';
       const mv = c.move(mvArgs(u));
       const mine = mv.color === this.me;
       const mk = this.g.marks[i];
       let tag = '';
-      const k = q[i];
+      const k = q && q[i];
       if (k && (mine || k.cls !== 'good')) tag = badgeHTML(k.cls, true);
-      else if (mine && mk) {
-        const cls = mk.cls;
-        tag = cls === 'blunder' ? '<i class="bad">??</i>' : cls === 'mistake' ? '<i class="mist">?</i>' : cls === 'inaccuracy' ? '<i class="inacc">?!</i>' : cls === 'best' ? '<i class="ok">★</i>' : '<i class="ok">✓</i>';
-      }
-      if (mine && mk && mk.retried) tag = `<i class="ok" title="corrected after the coach stopped you">↺</i>` + tag;
+      if (q && mine && mk && mk.retried) tag = `<i class="ok" title="corrected after the coach stopped you">↺</i>` + tag;
       return `<div class="mv ${mine ? 'me' : 'opp'} ${this.viewPly === i ? 'cur' : ''}" data-ply="${i}">${esc(`${num}${w ? '.' : '…'} ${mv.san}`)}${tag}</div>`;
     }).join('');
     if (this.viewPly == null) el.scrollTop = el.scrollHeight;

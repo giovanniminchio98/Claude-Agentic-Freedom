@@ -16,7 +16,20 @@ const V = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const mvArgs = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
 export const winPct = (cp) => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * Math.max(-2000, Math.min(2000, cp)))) - 1);
-const moveAcc = (drop) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669));
+// accuracy of one move from how much winning chance it lost. Steeper than lichess's curve on purpose:
+// side by side with other sites it read too generous, and a strict number is more useful for training.
+export const moveAcc = (drop) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.075 * drop) - 3.1669));
+// a game's accuracy, the lichess way: half a mean weighted by how sharp the position was, half a harmonic
+// mean (so a few bad moves cost a lot more than a plain average lets them)
+export function combineAcc(accs, weights) {
+  if (!accs.length) return null;
+  const ws = weights || accs.map(() => 1);
+  const W = ws.reduce((s, w) => s + w, 0);
+  const wm = accs.reduce((s, a, i) => s + a * ws[i], 0) / W;
+  const hm = accs.length / accs.reduce((s, a) => s + 1 / Math.max(10, a), 0); // floor: one blunder must not zero a whole game
+  return (wm + hm) / 2;
+}
+const sd = (xs) => { const m = xs.reduce((s, x) => s + x, 0) / xs.length; return Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / xs.length); };
 const epd = (fen) => fen.split(' ').slice(0, 4).join(' ');
 
 const BOOK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.2c1.9-.7 3.7-.6 5.5.6v9c-1.8-1.1-3.6-1.3-5.5-.6zM13.5 3.2c-1.9-.7-3.7-.6-5.5.6v9c1.8-1.1 3.6-1.3 5.5-.6z" fill="currentColor"/></svg>';
@@ -114,7 +127,7 @@ export function classifyAll(fen0, moves, ev) {
 }
 
 // estimated playing strength in this game from the accuracy (rough, like other sites' "game rating")
-const RATE_PTS = [[0, 100], [40, 300], [50, 500], [60, 700], [70, 950], [80, 1300], [85, 1550], [90, 1800], [95, 2150], [98, 2500], [100, 2750]];
+const RATE_PTS = [[0, 100], [40, 300], [50, 500], [60, 750], [70, 1050], [75, 1300], [80, 1450], [85, 1650], [90, 1900], [95, 2250], [98, 2550], [100, 2750]];
 export function gameRating(acc) {
   for (let i = 1; i < RATE_PTS.length; i++) {
     const [a0, r0] = RATE_PTS[i - 1], [a1, r1] = RATE_PTS[i];
@@ -174,12 +187,18 @@ export function training(fen0, moves, ev, cls, mover) {
 export function summarize(fen0, moves, ev) {
   const cls = classifyAll(fen0, moves, ev);
   const out = { cls, acc: {}, rating: {}, count: {}, n: {} };
+  // how sharp the position was around each move: spread of White's winning chances nearby
+  const wps = [];
+  for (let i = 0; i <= moves.length; i++) { const p = barPct(ev[i]); wps.push(p == null ? (wps.length ? wps[wps.length - 1] : 50) : p); }
+  const win = Math.max(2, Math.min(8, Math.floor(moves.length / 10)));
+  const weightOf = (i) => Math.max(0.5, Math.min(12, sd(wps.slice(Math.max(0, i + 1 - win), Math.max(win, i + 1) + 1))));
   for (const side of ['w', 'b']) {
     const mine = cls.filter((k) => k && k.mover === side);
     out.count[side] = Object.fromEntries(KINDS.map(([k]) => [k, mine.filter((x) => x.cls === k).length]));
     const own = mine.filter((k) => k.cls !== 'book'); // book moves say nothing about your play
     out.n[side] = own.length;
-    out.acc[side] = own.length ? Math.round((own.reduce((s, k) => s + moveAcc(k.drop), 0) / own.length) * 10) / 10 : null;
+    const a = combineAcc(own.map((k) => moveAcc(k.drop)), own.map((k) => weightOf(cls.indexOf(k))));
+    out.acc[side] = a == null ? null : Math.round(a * 10) / 10;
     out.rating[side] = out.acc[side] != null && own.length >= 5 ? gameRating(out.acc[side]) : null;
     out[side] = training(fen0, moves, ev, cls, side);
   }

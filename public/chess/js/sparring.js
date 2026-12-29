@@ -184,7 +184,7 @@ export function viewSparSetup(app) {
       <div class="card"><div class="muted small">🥊 Your sparring bot</div><div class="big">${level}</div>
         <div class="small muted">${last ? `Last game: ${last.res === 'win' ? 'won' : last.res === 'loss' ? 'lost' : 'draw'} → ${last.next - last.level >= 0 ? '+' : ''}${last.next - last.level}` : 'Starts at your rating + 100'}${score != null ? ` · your score in the last ${recent.length}: <b>${score}%</b>` : ''}</div>
         ${lineChart(lv, '#e0a64a')}
-        <p class="small muted">After each game: win <b>+${LEVEL_STEP.win}</b> (+${LEVEL_STEP.winGood} with 85%+ accuracy), draw +${LEVEL_STEP.draw}, loss ${LEVEL_STEP.loss}.</p></div>
+        <p class="small muted">After each game: win <b>+${LEVEL_STEP.win}</b> (+${LEVEL_STEP.winGood} with 80%+ accuracy), draw +${LEVEL_STEP.draw}, loss ${LEVEL_STEP.loss}.</p></div>
       <div class="card"><h3 style="margin-top:0">Your colour</h3>
         <div class="seg" data-k="color">${[['w', '♔ White'], ['b', '♚ Black'], ['r', '🎲 Random'], ['alt', '⇄ Alternate']].map(([v, t]) => `<button type="button" class="${v === pref ? 'on' : ''}" data-v="${v}">${t}</button>`).join('')}</div>
         <button class="btn primary big-btn" id="go">${ongoing ? 'New game (drops the current one)' : '▶ Play'}</button></div>
@@ -327,11 +327,12 @@ export class SparGame extends CoachGame {
   recordResult(res, reason, sum) {
     const g = this.g, sp = S.spar();
     const before = Math.round(g.elo);
-    const step = res === 'win' ? (sum.acc >= 85 ? LEVEL_STEP.winGood : LEVEL_STEP.win) : res === 'draw' ? LEVEL_STEP.draw : LEVEL_STEP.loss;
+    const step = res === 'win' ? (sum.acc >= 80 ? LEVEL_STEP.winGood : LEVEL_STEP.win) : res === 'draw' ? LEVEL_STEP.draw : LEVEL_STEP.loss;
     const after = Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, before + step));
     sp.level = after; g.levelAfter = after;
     const opps = Object.values(g.opps);
-    sp.games.push({ t: Date.now(), level: before, next: after, color: g.color, res, reason, acc: sum.acc, n: sum.n, moves: g.moves.length,
+    g.recT = Date.now();
+    sp.games.push({ t: g.recT, level: before, next: after, color: g.color, res, reason, acc: sum.acc, n: sum.n, moves: g.moves.length,
       opening: g.opening || null, puzzles: g.puzzles, quiz: { n: g.qn, ok: g.qok }, opp: { n: opps.length, found: opps.filter((o) => o.found).length } });
     if (sp.games.length > 300) sp.games.splice(0, sp.games.length - 300);
     S.save(); this.save();
