@@ -8,8 +8,8 @@ import { Chess } from '../vendor/chess.js';
 import * as S from './store.js';
 import { THEMES } from './themes.js';
 import { explainMove, NAME } from './explain.js';
-import { startEngine, engineAvailable, scoreFor } from './engine.js';
-import { CoachGame, loadGame, saveGame, winPct, RANK, CLS, esc, sanLabel, mvArgs, clean, kingInCheck } from './coach.js';
+import { startEngine, engineAvailable, scoreFor, analyse } from './engine.js';
+import { CoachGame, loadGame, saveGame, winPct, RANK, CLS, esc, sanLabel, mvArgs, clean, kingInCheck, uciOf } from './coach.js';
 import { greatMoves, badgeHTML, kindLabel, GREAT_WHY } from './report.js';
 
 const KEY = 'chesspuzzles.spar';
@@ -20,6 +20,32 @@ const MIN_LEVEL = 600, MAX_LEVEL = 2800;
 const bandOf = (r) => Math.max(800, Math.min(2400, Math.round(r / 100) * 100));
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const moveLabel = (color, num, san) => `${num}${color === 'w' ? '.' : '…'} ${san}`;
+
+// time controls: [seconds, increment]. Bullet and blitz have a bot level of their own (fast games are another skill)
+export const TCS = { '': [0, 0], '1+0': [60, 0], '2+1': [120, 1], '3+0': [180, 0], '3+2': [180, 2], '5+0': [300, 0], '5+3': [300, 3] };
+const speedOf = (tc) => (!tc ? 'classic' : TCS[tc][0] < 180 ? 'bullet' : 'blitz');
+const SPEED_NAME = { classic: 'No clock', bullet: 'Bullet', blitz: 'Blitz' };
+function levelOf(speed) {
+  const sp = S.spar(), st = S.get();
+  if (sp.level == null) sp.level = Math.round(((st.grating != null ? st.grating : st.rating) + 100) / 10) * 10;
+  if (speed === 'classic') return sp.level;
+  sp.levels = sp.levels || {};
+  // fast games start a bit below your normal level
+  if (sp.levels[speed] == null) sp.levels[speed] = Math.max(MIN_LEVEL, sp.level - (speed === 'bullet' ? 200 : 100));
+  return sp.levels[speed];
+}
+function setLevel(speed, v) { const sp = S.spar(); if (speed === 'classic') sp.level = v; else { sp.levels = sp.levels || {}; sp.levels[speed] = v; } }
+const fmtClock = (ms) => {
+  ms = Math.max(0, ms);
+  if (ms < 20000) return `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}.${Math.floor((ms % 1000) / 100)}`;
+  const s = Math.ceil(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+// can this side still give mate? (a lone king, or king + one knight or bishop, cannot)
+function canMate(c, side) {
+  const p = c.board().flat().filter((x) => x && x.color === side && x.type !== 'k');
+  return !(p.length === 0 || (p.length === 1 && (p[0].type === 'n' || p[0].type === 'b')));
+}
 
 // how the bot level moves after each game: aim at winning ~45% (the learning zone)
 export const LEVEL_STEP = { win: 50, winGood: 70, draw: 10, loss: -40 };
@@ -144,12 +170,14 @@ function lineChart(pts, color, H = 120) {
 
 function newGame() {
   const sp = S.spar(), st = S.get();
-  if (sp.level == null) sp.level = Math.round(((st.grating != null ? st.grating : st.rating) + 100) / 10) * 10;
+  const tc = (st.settings.spar && TCS[st.settings.spar.tc] && st.settings.spar.tc) || '';
+  const elo = levelOf(speedOf(tc));
   S.save();
   const pref = (st.settings.spar && st.settings.spar.color) || 'r';
   const last = sp.games[sp.games.length - 1];
   const color = pref === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : pref === 'alt' ? (last && last.color === 'w' ? 'b' : 'w') : pref;
-  saveGame({ id: Date.now(), mode: 'spar', color, elo: sp.level, strict: 'normal', moves: [], marks: {}, opps: {}, tips: {}, qn: 0, qok: 0, puzzles: 0, takebacks: 0, hints: 0, result: null, t0: Date.now() }, KEY);
+  const clock = tc ? { w: TCS[tc][0] * 1000, b: TCS[tc][0] * 1000, inc: TCS[tc][1] * 1000, at: null } : null;
+  saveGame({ id: Date.now(), mode: 'spar', tc, clock, color, elo, strict: 'normal', moves: [], marks: {}, opps: {}, tips: {}, qn: 0, qok: 0, puzzles: 0, takebacks: 0, hints: 0, result: null, t0: Date.now() }, KEY);
 }
 
 // ---------------------------------------------------------------- setup page (#/spar)
@@ -157,14 +185,17 @@ export function viewSparSetup(app) {
   if (!engineAvailable()) { app.innerHTML = '<div class="card"><h2>🥊 Sparring</h2><p>This browser can\'t run the chess engine.</p></div>'; return; }
   startEngine();
   const st = S.get(), sp = S.spar();
-  const level = sp.level != null ? sp.level : Math.round(((st.grating != null ? st.grating : st.rating) + 100) / 10) * 10;
+  const tc = (st.settings.spar && TCS[st.settings.spar.tc] && st.settings.spar.tc) || '';
+  const speed = speedOf(tc);
+  const level = levelOf(speed);
   const saved = loadGame(KEY);
   const ongoing = saved && !saved.result && saved.moves.length > 0;
   const pref = (st.settings.spar && st.settings.spar.color) || 'r';
   const games = sp.games;
-  const lv = [...games.map((g) => g.level), level];
-  const last = games[games.length - 1];
-  const recent = games.slice(-20);
+  const same = games.filter((g) => (g.speed || 'classic') === speed);
+  const lv = [...same.map((g) => g.level), level];
+  const last = same[same.length - 1];
+  const recent = same.slice(-20);
   const score = recent.length ? Math.round((recent.reduce((a, g) => a + (g.res === 'win' ? 1 : g.res === 'draw' ? 0.5 : 0), 0) / recent.length) * 100) : null;
   const weak = Object.entries(sp.weak).filter(([k]) => WEAK[k]).sort((a, b) => b[1] - a[1]);
   const wMax = weak.length ? weak[0][1] : 1;
@@ -178,16 +209,20 @@ export function viewSparSetup(app) {
       <li>⚠ <b>Live threat warnings</b>: what the computer threatens after each of its moves. Sometimes it asks you first (🛡 threat check).</li>
       <li>⚡ <b>Chance alerts</b>: when the computer slips and you have a winning move, you're told to look for it.</li>
       <li>📖 Opening name and opening-principle tips.</li>
-      <li>After the game: advantage chart, key moments, and <b>your mistakes become puzzles</b> in your Review.</li></ul></div>
-    ${ongoing ? `<div class="card"><div class="row between wrap gap"><div><b>Game in progress</b> · you play ${saved.color === 'w' ? 'White' : 'Black'} vs bot ${Math.round(saved.elo)} · move ${Math.ceil(saved.moves.length / 2)}</div>
+      <li>After the game: advantage chart, key moments, and <b>your mistakes become puzzles</b> in your Review.</li>
+      <li>⏱ <b>Bullet and blitz</b> too: pick a clock below. Fast games have a bot level of their own; during them there are no checks or quizzes (they would cost you time) — only the threat arrows, and the full analysis after the game.</li></ul></div>
+    ${ongoing ? `<div class="card"><div class="row between wrap gap"><div><b>Game in progress</b> · you play ${saved.color === 'w' ? 'White' : 'Black'} vs bot ${Math.round(saved.elo)}${saved.tc ? ` · ⏱ ${saved.tc} (the clock keeps running)` : ''} · move ${Math.ceil(saved.moves.length / 2)}</div>
       <a class="btn primary" href="#/spar/play">▶ Continue game</a></div></div>` : ''}
     <div class="grid2">
-      <div class="card"><div class="muted small">🥊 Your sparring bot</div><div class="big">${level}</div>
-        <div class="small muted">${last ? `Last game: ${last.res === 'win' ? 'won' : last.res === 'loss' ? 'lost' : 'draw'} → ${last.next - last.level >= 0 ? '+' : ''}${last.next - last.level}` : 'Starts at your rating + 100'}${score != null ? ` · your score in the last ${recent.length}: <b>${score}%</b>` : ''}</div>
+      <div class="card"><div class="muted small">🥊 Your sparring bot · ${SPEED_NAME[speed]}</div><div class="big">${level}</div>
+        <div class="small muted">${last ? `Last game: ${last.res === 'win' ? 'won' : last.res === 'loss' ? 'lost' : 'draw'} → ${last.next - last.level >= 0 ? '+' : ''}${last.next - last.level}` : speed === 'classic' ? 'Starts at your rating + 100' : `Starts ${speed === 'bullet' ? 200 : 100} below your no-clock level`}${score != null ? ` · your score in the last ${recent.length}: <b>${score}%</b>` : ''}</div>
         ${lineChart(lv, '#e0a64a')}
-        <p class="small muted">After each game: win <b>+${LEVEL_STEP.win}</b> (+${LEVEL_STEP.winGood} with 80%+ accuracy), draw +${LEVEL_STEP.draw}, loss ${LEVEL_STEP.loss}.</p></div>
+        <p class="small muted">After each game: win <b>+${LEVEL_STEP.win}</b>${speed === 'classic' ? ` (+${LEVEL_STEP.winGood} with 80%+ accuracy)` : ''}, draw +${LEVEL_STEP.draw}, loss ${LEVEL_STEP.loss}.</p></div>
       <div class="card"><h3 style="margin-top:0">Your colour</h3>
         <div class="seg" data-k="color">${[['w', '♔ White'], ['b', '♚ Black'], ['r', '🎲 Random'], ['alt', '⇄ Alternate']].map(([v, t]) => `<button type="button" class="${v === pref ? 'on' : ''}" data-v="${v}">${t}</button>`).join('')}</div>
+        <h3>Clock</h3>
+        <div class="seg" data-k="tc">${Object.keys(TCS).map((v) => `<button type="button" class="${v === tc ? 'on' : ''}" data-v="${v}">${v ? `${v}<small>${speedOf(v) === 'bullet' ? 'bullet' : 'blitz'}</small>` : 'No clock<small>think freely</small>'}</button>`).join('')}</div>
+        <p class="small muted">${tc ? `${TCS[tc][0] / 60} min each${TCS[tc][1] ? ` + ${TCS[tc][1]} s per move` : ''}. Run out of time and you lose (a draw if the bot can't mate).` : 'No clock: take your time, with live checks of your moves, threat checks and chance alerts.'}</p>
         <button class="btn primary big-btn" id="go">${ongoing ? 'New game (drops the current one)' : '▶ Play'}</button></div>
     </div>
     <div class="card"><h3>🧠 Your weakness profile</h3>
@@ -200,14 +235,20 @@ export function viewSparSetup(app) {
     <div class="card"><div class="row between wrap gap"><div><h3 style="margin:0">🧩 Puzzles from your games</h3><div class="small muted">${nMine} position${nMine === 1 ? '' : 's'} where you went wrong. They come back in Review (1, 3, 7, 21 days).</div></div>
       ${nMine ? '<a class="btn" href="#/mine">Practise them</a>' : ''}</div></div>
     ${games.length ? `<div class="card"><h3>Recent sparring games</h3><div class="tbl-wrap"><table class="tbl"><tr><th>Date</th><th>Bot</th><th>Result</th><th>Accuracy</th><th>?? / ?</th><th>Bot after</th></tr>
-      ${games.slice(-10).reverse().map((g) => `<tr><td>${new Date(g.t).toLocaleDateString()}</td><td>${g.level} ${g.color === 'w' ? '♔' : '♚'}</td>
-        <td class="${g.res === 'win' ? 'up' : g.res === 'loss' ? 'down' : ''}">${g.res === 'win' ? 'Won' : g.res === 'loss' ? 'Lost' : 'Draw'}</td><td>${g.acc}%</td>
+      ${games.slice(-10).reverse().map((g) => `<tr><td>${new Date(g.t).toLocaleDateString()}${g.tc ? ` · ⏱ ${g.tc}` : ''}</td><td>${g.level} ${g.color === 'w' ? '♔' : '♚'}</td>
+        <td class="${g.res === 'win' ? 'up' : g.res === 'loss' ? 'down' : ''}">${g.res === 'win' ? 'Won' : g.res === 'loss' ? 'Lost' : 'Draw'}</td><td>${g.acc != null ? `${g.acc}%` : '—'}</td>
         <td>${g.n.blunder} / ${g.n.mistake}</td><td>${g.next} <span class="${g.next > g.level ? 'up' : g.next < g.level ? 'down' : 'muted'}">${g.next >= g.level ? '+' : ''}${g.next - g.level}</span></td></tr>`).join('')}</table></div></div>` : ''}`;
   app.querySelector('.seg[data-k="color"]').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     app.querySelectorAll('.seg[data-k="color"] button').forEach((x) => x.classList.toggle('on', x === b));
-    st.settings.spar = { color: b.dataset.v }; S.save();
+    st.settings.spar = { ...(st.settings.spar || {}), color: b.dataset.v }; S.save();
+  });
+  app.querySelector('.seg[data-k="tc"]').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    st.settings.spar = { ...(st.settings.spar || {}), tc: b.dataset.v }; S.save();
+    viewSparSetup(app); // level, chart and text follow the clock
   });
   $('#go').onclick = () => { newGame(); location.hash = '#/spar/play'; };
 }
@@ -225,11 +266,149 @@ export class SparGame extends CoachGame {
     g.opps = g.opps || {}; g.tips = g.tips || {}; g.qn = g.qn || 0; g.qok = g.qok || 0; g.puzzles = g.puzzles || 0;
     this.threats = []; this.quiz = null; this.oppAlert = null;
     openingOf(g.moves).then((n) => { if (n && n !== g.opening) { g.opening = n; this.save(); if (!this.dead && this.chess) this.renderPanel(); } });
+    if (this.timed()) this.initClock();
+  }
+
+  // ---------------------------------------------------------------- bullet / blitz: clocks
+  timed() { return !!(this.g && this.g.clock); }
+  initClock() {
+    const side = $('.side', this.el);
+    side.insertAdjacentHTML('afterbegin', '<div class="sclk" data-s="opp"></div>');
+    side.insertAdjacentHTML('beforeend', '<div class="sclk" data-s="me"></div>');
+    $('.play', this.el).classList.add('timed');
+    this.ticker = setInterval(() => this.tick(), 100);
+  }
+  left(side) {
+    const k = this.g.clock;
+    const run = this.state !== 'over' && k.at && this.chess && this.chess.turn() === side;
+    return k[side] - (run ? Date.now() - k.at : 0);
+  }
+  tick() {
+    if (this.dead || !this.chess || !this.me) return;
+    const k = this.g.clock;
+    if (this.state !== 'over' && !k.at) { k.at = Date.now(); this.save(); } // the clock starts when the game is on screen
+    const turn = this.chess.turn(), bot = this.me === 'w' ? 'b' : 'w';
+    for (const el of this.el.querySelectorAll('.sclk')) {
+      const s = el.dataset.s === 'me' ? this.me : bot;
+      const ms = this.left(s);
+      el.textContent = fmtClock(ms);
+      el.classList.toggle('run', this.state !== 'over' && turn === s);
+      el.classList.toggle('low', ms < 10000);
+    }
+    if (this.state !== 'over' && this.left(turn) <= 0) this.flag(turn);
+  }
+  // out of time: a loss, unless the other side cannot mate at all
+  flag(side) {
+    this.g.clock[side] = 0; this.g.clock.at = null;
+    this.tok = Symbol();
+    const draw = !canMate(this.chess, side === 'w' ? 'b' : 'w');
+    this.finish(draw ? 'draw' : side === this.me ? 'loss' : 'win', draw ? 'timeout vs insufficient material' : 'time');
+  }
+  // the side that just moved: its thinking time is used, the increment added, the other clock starts
+  clockMoved(side) {
+    const k = this.g.clock;
+    if (k.at) k[side] = Math.max(0, k[side] - (Date.now() - k.at)) + k.inc;
+    k.at = Date.now();
+  }
+  finish(res, reason, restored = false) {
+    if (this.timed() && this.g.clock.at && !restored) { const t = this.chess.turn(); this.g.clock[t] = Math.max(0, this.left(t)); this.g.clock.at = null; }
+    super.finish(res, reason, restored);
+    if (this.timed()) this.tick();
+  }
+  destroy() { clearInterval(this.ticker); super.destroy(); }
+
+  // timed: your move goes straight to the bot (the analysis waits for the end of the game)
+  userTurnTimed() {
+    this.quiz = null; this.oppAlert = null; this.threatShown = false;
+    this.state = 'user';
+    const fen = this.chess.fen(), ply = this.g.moves.length;
+    this.threats = threatsAgainst(fen, this.me);
+    const s = S.get().settings;
+    if (s.evalBar) analyse(fen, { depth: 12, movetime: 800, multipv: 2 }).then((r) => { if (r && !this.dead && this.recEv(ply, fen, r.lines)) this.updateBar(); });
+    this.show();
+    this.showThreats();
+  }
+  async userMove(from, to, promo) {
+    if (!this.timed()) return super.userMove(from, to, promo);
+    if (this.state !== 'user') return;
+    let mv;
+    try { mv = this.chess.move({ from, to, promotion: promo || 'q' }); } catch { return; }
+    this.clockMoved(this.me);
+    this.g.moves.push(uciOf(mv)); this.save();
+    (mv.captured ? this.SND.capture : this.SND.move)(true);
+    this.board.setArrows([]);
+    this.note = null;
+    this.show({ from: mv.from, to: mv.to });
+    if (this.gameOver()) return;
+    this.pcMove();
+  }
+  // the bot thinks like a person with a clock: about 1/40 of its time plus most of the increment, varied
+  async pcMove(known = null) {
+    if (!this.timed()) return super.pcMove(known);
+    this.state = 'pc';
+    this.show();
+    const tok = (this.tok = Symbol()), t0 = Date.now();
+    const bot = this.me === 'w' ? 'b' : 'w';
+    const left = this.left(bot);
+    let target = Math.min(left / 40 + this.g.clock.inc * 0.6, 6000) * (0.5 + Math.random());
+    if (this.g.moves.length < 10) target = Math.min(target, 1200); // opening moves come quickly
+    target = Math.max(150, Math.min(target, left * 0.4));
+    const u = await this.pickMove(this.chess.fen(), Math.max(80, Math.min(600, Math.round(target * 0.8))));
+    if (tok !== this.tok || this.dead || this.state === 'over') return;
+    const wait = target - (Date.now() - t0);
+    if (wait > 0) { await new Promise((r) => setTimeout(r, wait)); if (tok !== this.tok || this.dead || this.state === 'over') return; }
+    if (!u) { this.note = { cls: 'bad', html: 'The engine did not answer. Reload the page to continue.' }; return this.show(); }
+    const mv = this.chess.move(mvArgs(u));
+    this.clockMoved(bot);
+    this.g.moves.push(u); this.save();
+    (mv.captured ? this.SND.capture : this.SND.move)(false);
+    this.show({ from: mv.from, to: mv.to });
+    this.next();
+  }
+
+  // accuracy of a timed game is known only once the game has been analysed
+  summary() { const s = super.summary(); if (this.timed() && !(this.rep && this.rep.done)) s.acc = null; return s; }
+
+  // timed games: after the analysis, your moves get the same verdicts, weakness profile and puzzles as a slow game
+  afterReport() {
+    const g = this.g;
+    if (!this.timed() || g.marksBuilt) return;
+    const cls = this.rep.summary().cls, sp = S.spar(), me = this.me;
+    const MAP = { genius: 'best', smart: 'best', best: 'best', good: 'good', book: 'good' };
+    const pov = (e) => (me === 'w' ? 1 : -1);
+    const txt = (e) => (!e ? '' : e.m === 0 ? '#' : e.m != null ? `${e.m * pov(e) > 0 ? '' : '-'}#${Math.abs(e.m)}` : `${e.s * pov(e) > 0 ? '+' : ''}${((e.s * pov(e)) / 100).toFixed(1)}`);
+    const c = new Chess();
+    g.moves.forEach((u, i) => {
+      const fen = c.fen();
+      try { c.move(mvArgs(u)); } catch { return; }
+      const k = cls[i];
+      if (!k || k.mover !== me) return;
+      const a = g.ev[i], b = g.ev[i + 1];
+      const mark = { cls: MAP[k.cls] || k.cls, drop: Math.round((k.drop || 0) * 10) / 10, u, fen, best: (a && a.best) || u,
+        w0: k.w0, w1: k.w1, sc0: txt(a), sc1: txt(b), pv: a && a.pv ? a.pv.slice(0, 8) : [], reply: b && b.pv ? b.pv.slice(0, 8) : [] };
+      if (a && a.m && a.m * pov(a) > 0) mark.hadMate = Math.abs(a.m);
+      if (b && b.m && b.m * pov(b) < 0) mark.allowsMate = Math.abs(b.m);
+      if (RANK[mark.cls] >= 2 && mark.best !== u) {
+        const weak = weakType(mark, threatsAgainst(fen, me), null, i);
+        mark.weak = weak;
+        sp.weak[weak] = (sp.weak[weak] || 0) + 1;
+        const tags = explainMove(fen, mark.best, true).tags.filter((t) => TACTIC_TAGS.includes(t));
+        for (const th of (weak === 'missedTactic' && tags.length ? tags : WEAK[weak][2])) sp.weakThemes[th] = (sp.weakThemes[th] || 0) + 1;
+        g.marks[i] = mark;
+        this.addPuzzle(mark, i, weak, tags);
+      }
+      g.marks[i] = mark;
+    });
+    g.marksBuilt = true;
+    const rec = sp.games.find((x) => x.t === g.recT);
+    if (rec) rec.puzzles = g.puzzles;
+    S.save(); this.save();
   }
 
   preOpts() { return { depth: 14, movetime: 2500, multipv: 2 }; }
 
   userTurn() {
+    if (this.timed()) return this.userTurnTimed();
     this.quiz = null; this.oppAlert = null; this.threatShown = false;
     const fen = this.chess.fen(), ply = this.g.moves.length;
     this.threats = threatsAgainst(fen, this.me);
@@ -327,13 +506,14 @@ export class SparGame extends CoachGame {
 
   recordResult(res, reason, sum) {
     const g = this.g, sp = S.spar();
-    const before = Math.round(g.elo);
-    const step = res === 'win' ? (sum.acc >= 80 ? LEVEL_STEP.winGood : LEVEL_STEP.win) : res === 'draw' ? LEVEL_STEP.draw : LEVEL_STEP.loss;
+    const before = Math.round(g.elo), speed = speedOf(g.tc || '');
+    // timed games: the accuracy bonus can't be known yet (the analysis comes after the game)
+    const step = res === 'win' ? (sum.acc != null && sum.acc >= 80 ? LEVEL_STEP.winGood : LEVEL_STEP.win) : res === 'draw' ? LEVEL_STEP.draw : LEVEL_STEP.loss;
     const after = Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, before + step));
-    sp.level = after; g.levelAfter = after;
+    setLevel(speed, after); g.levelAfter = after;
     const opps = Object.values(g.opps);
     g.recT = Date.now();
-    sp.games.push({ t: g.recT, level: before, next: after, color: g.color, res, reason, acc: sum.acc, n: sum.n, moves: g.moves.length,
+    sp.games.push({ t: g.recT, speed, tc: g.tc || null, level: before, next: after, color: g.color, res, reason, acc: sum.acc, n: sum.n, moves: g.moves.length,
       opening: g.opening || null, puzzles: g.puzzles, quiz: { n: g.qn, ok: g.qok }, opp: { n: opps.length, found: opps.filter((o) => o.found).length } });
     if (sp.games.length > 300) sp.games.splice(0, sp.games.length - 300);
     S.save(); this.save();
@@ -352,7 +532,7 @@ export class SparGame extends CoachGame {
     this.popEl.innerHTML = `<div class="pop-card">
       <div class="pop-icon ${res === 'win' ? '' : 'meh'}">${res === 'win' ? '✓' : res === 'loss' ? '✗' : '½'}</div>
       <div class="pop-title">${res === 'win' ? 'You won!' : res === 'loss' ? 'You lost' : 'Draw'}</div>
-      <div class="pop-sub">by ${esc(reason)} · accuracy <b>${sum.acc}%</b><br>bot ${Math.round(g.elo)} → <b class="${d >= 0 ? 'up' : 'down'}">${g.levelAfter}</b> (${d >= 0 ? '+' : ''}${d})
+      <div class="pop-sub">by ${esc(reason)} · ${sum.acc != null ? `accuracy <b>${sum.acc}%</b>` : 'analysing the game…'}<br>bot ${Math.round(g.elo)} → <b class="${d >= 0 ? 'up' : 'down'}">${g.levelAfter}</b> (${d >= 0 ? '+' : ''}${d})
         ${g.puzzles ? `<br>${g.puzzles} mistake${g.puzzles > 1 ? 's' : ''} saved as puzzles` : ''}</div>
       <button class="btn primary block" data-a="review">Key moments</button>
       <button class="btn block" data-a="again">Next game (bot ${g.levelAfter})</button></div>`;
@@ -411,7 +591,7 @@ export class SparGame extends CoachGame {
       <li><b>Checks, captures, threats</b> — for you first, then for them.</li>
       <li><b>Is everything safe?</b> After your move, can any of your pieces be taken for free?</li>
       <li>Then improve your worst piece: develop, castle, take the centre, connect your rooks.</li></ol></details>
-      <div class="small muted">🥊 Sparring vs bot ${Math.round(g.elo)} · doesn't change your ratings · <a href="#/spar">level & profile</a></div>`;
+      <div class="small muted">🥊 Sparring vs bot ${Math.round(g.elo)}${g.tc ? ` · ⏱ ${g.tc} ${speedOf(g.tc)}` : ''} · doesn't change your ratings · <a href="#/spar">level & profile</a></div>`;
     panel.innerHTML = h;
   }
 
@@ -445,7 +625,7 @@ export class SparGame extends CoachGame {
     const d = g.levelAfter != null ? g.levelAfter - Math.round(g.elo) : 0;
     const res = g.result === 'win' ? 'You won' : g.result === 'loss' ? 'You lost' : 'Draw';
     const opps = Object.values(g.opps);
-    let h = `<div class="msg ${g.result === 'win' ? 'good' : g.result === 'loss' ? 'bad' : 'info'}"><b>${res}</b> by ${esc(g.reason || '')} · accuracy <b>${sum.acc}%</b> · bot ${Math.round(g.elo)} → <b>${g.levelAfter != null ? g.levelAfter : '?'}</b> (${d >= 0 ? '+' : ''}${d})</div>`;
+    let h = `<div class="msg ${g.result === 'win' ? 'good' : g.result === 'loss' ? 'bad' : 'info'}"><b>${res}</b> by ${esc(g.reason || '')}${g.tc ? ` · ⏱ ${g.tc}` : ''} · accuracy <b>${sum.acc != null ? `${sum.acc}%` : '…'}</b> · bot ${Math.round(g.elo)} → <b>${g.levelAfter != null ? g.levelAfter : '?'}</b> (${d >= 0 ? '+' : ''}${d})</div>`;
     if (g.opening) h += `<div class="small">📖 ${esc(g.opening)}</div>`;
     if (this.rep) h += this.rep.html();
     h += chart;

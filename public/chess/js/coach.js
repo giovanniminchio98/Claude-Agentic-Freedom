@@ -460,10 +460,10 @@ export class CoachGame {
     this.next();
   }
 
-  async pickMove(fen) {
+  async pickMove(fen, movetime = null) {
     const elo = this.g.elo;
     if (!elo || elo >= 1400) {
-      const r = await analyse(fen, { movetime: elo ? 500 : 900, elo: elo ? Math.max(1320, Math.min(3190, Math.round(elo))) : undefined });
+      const r = await analyse(fen, { movetime: movetime || (elo ? 500 : 900), elo: elo ? Math.max(1320, Math.min(3190, Math.round(elo))) : undefined });
       return r && r.bestmove && r.bestmove !== '(none)' ? r.bestmove : null;
     }
     // below the engine's own minimum strength: shallow search + human-like slips
@@ -549,19 +549,20 @@ export class CoachGame {
       result: () => (this.g.result === 'win' ? this.me : this.g.result === 'loss' ? them : this.g.result === 'draw' ? 'd' : null),
       onUpdate: () => {
         this.save();
-        if (this.rep.done) this.storeAcc();
+        if (this.rep.done) { this.afterReport(); this.storeAcc(); }
         if (this.state === 'over' && !this.dead) { this.renderPanel(); if (this.viewPly == null) this.showBadges(); } },
       isDead: () => this.dead });
     this.rep.run();
   }
 
+  afterReport() {}
   // the game list keeps the report's accuracy once it is ready
   storeAcc() {
-    const acc = this.summary().acc, t = this.g.recT, st = S.get();
+    const sum = this.summary(), t = this.g.recT, st = S.get();
     if (!t) return;
     for (const list of [st.coachGames, st.spar && st.spar.games]) {
       const rec = (list || []).find((x) => x.t === t);
-      if (rec && rec.acc !== acc) { rec.acc = acc; S.save(); }
+      if (rec) { rec.acc = sum.acc; rec.n = sum.n; S.save(); }
     }
   }
 

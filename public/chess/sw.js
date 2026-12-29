@@ -2,7 +2,7 @@
 // App files (html/js/css): network first, so a new version shows up on the next open;
 //   the saved copy is used when offline or when the network is too slow (3 s).
 // Puzzles, pieces, icons: saved copy first (they rarely change), refreshed in the background.
-const VERSION = 'cpt-v20';
+const VERSION = 'cpt-v21';
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const PIECES = ['w', 'b'].flatMap((c) => ['K', 'Q', 'R', 'B', 'N', 'P'].map((p) => `pieces/${c}${p}.svg`));
 const OPENINGS = ['italian', 'ruy', 'scotch', 'vienna', 'e5', 'petrov', 'najdorf', 'dragon', 'sveshnikov', 'alapin', 'rossolimo', 'french', 'caro', 'scandi', 'pirc', 'qg', 'qgd', 'slav', 'qga', 'london', 'catalan', 'kid', 'nimzo', 'qid', 'grunfeld', 'dutch', 'english', 'reti'];

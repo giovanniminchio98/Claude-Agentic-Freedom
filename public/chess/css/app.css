@@ -460,3 +460,11 @@ b.due { color: var(--half); }
 :root[data-ui="minimal"] .pop-icon { background: #1b1b1b; }
 :root[data-ui="minimal"] .pstrip.turn { border-color: #1b1b1b; box-shadow: inset 0 0 0 1px #1b1b1b; }
 :root[data-ui="minimal"] .mv2.cur { background: #1b1b1b; }
+
+/* ---------- sparring clocks (bullet / blitz) */
+.sclk { font-weight: 800; font-variant-numeric: tabular-nums; text-align: center; padding: 6px 8px; border-radius: 8px; background: #111; color: #bbb; font-size: 1.2rem; border: 1px solid var(--line); }
+.sclk.run { background: #e8e8e8; color: #111; } .sclk.low.run { background: #c23030; color: #fff; }
+.play.timed .side { gap: 6px; }
+@media (max-width: 600px) { .sclk { font-size: 1rem; padding: 4px 4px; } }
+:root:is([data-ui="light"], [data-ui="minimal"]) .sclk { background: #e4e3de; color: #555; } :root:is([data-ui="light"], [data-ui="minimal"]) .sclk.run { background: #1b1b1b; color: #fff; }
+:root:is([data-ui="light"], [data-ui="minimal"]) .sclk.low.run { background: #c23030; }
