@@ -338,6 +338,7 @@ export class SparGame extends CoachGame {
   }
 
   newGame() { newGame(); }
+  oppName() { return `Bot ${Math.round(this.g.elo)}`; }
 
   onAction(act, a) {
     if (act === 'quiz') this.answerQuiz(a.dataset.v);
@@ -441,6 +442,7 @@ export class SparGame extends CoachGame {
     const opps = Object.values(g.opps);
     let h = `<div class="msg ${g.result === 'win' ? 'good' : g.result === 'loss' ? 'bad' : 'info'}"><b>${res}</b> by ${esc(g.reason || '')} · accuracy <b>${sum.acc}%</b> · bot ${Math.round(g.elo)} → <b>${g.levelAfter != null ? g.levelAfter : '?'}</b> (${d >= 0 ? '+' : ''}${d})</div>`;
     if (g.opening) h += `<div class="small">📖 ${esc(g.opening)}</div>`;
+    if (this.rep) h += this.rep.html();
     h += chart;
     const vm = this.viewPly != null ? g.marks[this.viewPly] : null;
     if (vm && vm.best && RANK[vm.cls] >= 1) h += `<div class="msg hint">${this.explain(vm)}<br><b>Better: ${esc(sanLabel(vm.fen, vm.best))}</b> (green). ${this.betterWhy(vm)}</div>`;

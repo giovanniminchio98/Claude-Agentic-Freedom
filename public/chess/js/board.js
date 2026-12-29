@@ -28,11 +28,14 @@ export class Board {
           <marker id="ah-b" markerWidth="4" markerHeight="4" refX="2.05" refY="2" orient="auto"><path d="M0,0 V4 L3,2 Z" fill="#1f5fbf"/></marker>
           <marker id="ah-y" markerWidth="4" markerHeight="4" refX="2.05" refY="2" orient="auto"><path d="M0,0 V4 L3,2 Z" fill="#d18a00"/></marker>
         </defs><g></g></svg>
+      <div class="cb-badges"></div>
       <div class="cb-promo hidden"></div>`;
     this.sqEl = root.querySelector('.cb-squares');
     this.pcEl = root.querySelector('.cb-pieces');
     this.arEl = root.querySelector('.cb-arrows g');
     this.promoEl = root.querySelector('.cb-promo');
+    this.bdEl = root.querySelector('.cb-badges');
+    this.badges = []; // [{sq, html}] move-quality badges in the corner of a square
     this.buildSquares();
     this.bindPointer();
   }
@@ -82,6 +85,7 @@ export class Board {
     const p = {};
     for (const row of boardArr) for (const c of row) if (c) p[c.square] = c.color + c.type.toUpperCase();
     this.pieces = p;
+    this.badges = [];
     this.lastMove = lastMove;
     this.check = check;
     this.selected = null;
@@ -125,6 +129,12 @@ export class Board {
     }
     this.renderMarks();
     this.setArrows(this.arrows);
+    this.renderBadges();
+  }
+
+  setBadges(list) { this.badges = list || []; this.renderBadges(); }
+  renderBadges() {
+    this.bdEl.innerHTML = this.badges.map((b) => { const [x, y] = this.colRow(b.sq); return `<div class="cb-badge" style="left:${x * 12.5}%;top:${y * 12.5}%">${b.html}</div>`; }).join('');
   }
 
   renderMarks() {

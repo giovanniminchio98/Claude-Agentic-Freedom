@@ -13,7 +13,7 @@ import { TrapTrainer, TRAPS, trapsFor, trapStat } from './traps.js';
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const $ = (sel, el = document) => el.querySelector(sel);
-const app = $('#app');
+let app = $('#app'); // replaced by a fresh element on every page, so listeners of the old page go with it
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -757,6 +757,9 @@ function updateResume(r) {
 async function route() {
   cleanup();
   closeModal();
+  const fresh = app.cloneNode(false);
+  app.replaceWith(fresh);
+  app = fresh;
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const [r, a, b, c, d] = parts;
   if (['set', 'smart', 'review'].includes(r)) localStorage.setItem(LAST_KEY, location.hash);
@@ -1478,6 +1481,13 @@ function renderSettings(root) {
   const last = localStorage.getItem(LAST_KEY);
   root.innerHTML = `<div class="card">${inModal ? '<p class="small muted">Changes apply right away.</p>'
       : `<div class="row between"><h2>⚙ Settings</h2><a class="btn primary" href="${last || '#/'}">✕ Close</a></div>`}
+    <h3 style="margin-top:0">Look</h3>
+    <label class="set">App style <select id="s-ui">${[['dark', 'Dark'], ['light', 'Light'], ['minimal', 'Minimal (clean, paper-like)']].map(([v, t]) => `<option value="${v}" ${s.ui === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label class="set"><input type="checkbox" id="s-emoji" ${s.emoji !== false ? 'checked' : ''}> Emoji icons in menus and buttons</label>
+    <h3>During games</h3>
+    <label class="set"><input type="checkbox" id="s-badges" ${s.badges ? 'checked' : ''}> Move badges on the board <span class="small muted">(!! genius · ! smart · ★ best · ✓ good · book · ?! · ? · ??)</span></label>
+    <label class="set"><input type="checkbox" id="s-evalbar" ${s.evalBar ? 'checked' : ''}> Eval bar <span class="small muted">(Coach and Sparring; Two players has its own live score switch)</span></label>
+    <h3>General</h3>
     <label class="set"><input type="checkbox" id="s-sound" ${s.sound ? 'checked' : ''}> Sounds <button class="btn small-btn" id="s-test" type="button">▶ test</button></label>
     <div class="small muted" id="s-audio"></div>
     <div class="small muted">No sound on iPhone? Turn the volume up with the side buttons while the app is open (the media volume is separate from the ringer).</div>
@@ -1497,6 +1507,10 @@ function renderSettings(root) {
   const upd = () => {
     s.sound = q('#s-sound').checked; s.anim = q('#s-anim').checked; s.coords = q('#s-coords').checked; s.autoNext = q('#s-next').checked;
     s.boardTheme = q('#s-theme').value; s.dailyGoal = Math.max(5, +q('#s-goal').value || 20); s.boardSide = q('#s-side').value;
+    const ui = q('#s-ui').value;
+    if (ui !== s.ui) { s.emoji = ui === 'dark'; q('#s-emoji').checked = s.emoji; } // light & minimal look cleaner without emoji (switch them back on if you like)
+    s.ui = ui; s.emoji = q('#s-emoji').checked; s.badges = q('#s-badges').checked; s.evalBar = q('#s-evalbar').checked;
+    applyUi();
     const r = +q('#s-rating').value;
     if (r >= 400 && r <= 3000 && r !== st.rating) { st.rating = r; st.rd = Math.min(st.rd, 150); }
     document.documentElement.dataset.board = s.boardTheme;
@@ -1540,8 +1554,41 @@ async function offlineStatus() {
   return `✅ Ready offline: ${n} files saved on this device (all puzzles included). App version: ${version.replace('cpt-', '')}.`;
 }
 
+// ---------------------------------------------------------------- app style (dark / light / minimal) and emoji icons
+// Without emoji: icons are removed from text that still has words in it ("💡 Hint" → "Hint"); icon-only buttons keep theirs.
+const EMOJI = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:\uFE0F|\u200D\p{Extended_Pictographic}\uFE0F?)*\s?/gu;
+const KEEP = new Set([...'♔♕♖♗♘♙♚♛♜♝♞♟★☆✓✔✗✘½↶↺↻⇄▶◀⏸⚠']);
+function stripText(node) {
+  const t = node.data;
+  if (!t || !/[\u2190-\u2bff\ud83c-\ud83e]/.test(t)) return;
+  const out = t.replace(EMOJI, (m) => (KEEP.has(m.trim()[0]) ? m : ''));
+  if (out !== t && /\p{L}{2}/u.test(out)) node.data = out.replace(/^\s+/, (sp) => (node.previousSibling ? sp : ''));
+}
+function stripTree(root) {
+  if (root.nodeType === 3) return stripText(root);
+  if (root.nodeType !== 1 || root.closest('input,textarea,.cb')) return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) stripText(n);
+}
+let emojiObs = null;
+function applyUi() {
+  const s = S.get().settings;
+  document.documentElement.dataset.ui = s.ui || 'dark';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = s.ui === 'dark' || !s.ui ? '#161b19' : '#f6f5f1';
+  if (s.emoji === false) {
+    if (!emojiObs) {
+      emojiObs = new MutationObserver((list) => { for (const m of list) { if (m.type === 'characterData') stripText(m.target); else m.addedNodes.forEach(stripTree); } });
+      emojiObs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+    stripTree(document.body);
+  } else if (emojiObs) { emojiObs.disconnect(); emojiObs = null; } // icons come back as pages are drawn again
+}
+document.addEventListener('open-lesson', (e) => openLesson(e.detail));
+
 // ---------------------------------------------------------------- boot
 document.documentElement.dataset.board = S.get().settings.boardTheme;
+applyUi();
 document.addEventListener('click', (e) => {
   if (e.target.closest('a[href="#/settings"]') && !e.target.closest('.modal')) { e.preventDefault(); openSettings(); }
 });

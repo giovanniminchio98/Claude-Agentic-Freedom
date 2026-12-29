@@ -7,6 +7,7 @@ import { Board } from './board.js';
 import { explainMove, NAME } from './explain.js';
 import * as S from './store.js';
 import { analyse, stopEngine, startEngine, scoreFor, verdict, engineAvailable } from './engine.js';
+import { Report, bindReport, evOf, putEv, terminalEv, lastBadges, barPct, loadBook, classifyAll, badgeHTML } from './report.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -148,13 +149,14 @@ export function viewCoachSetup(app) {
 export class CoachGame {
   constructor(el, { SND, applyBoardSettings, key = GAME_KEY, home = '#/coach' }) {
     this.SND = SND; this.applyBoard = applyBoardSettings;
-    this.key = key; this.home = home;
+    this.skey = key; this.home = home;
     this.g = loadGame(key);
     el.innerHTML = `
       <div class="play coach-game">
         <div class="board-col">
           <div class="goal-bar"><span class="turn-dot"></span><span class="goal-text"></span></div>
           <div class="board-area">
+            <div class="evbar cg-ev"><div class="evw"></div></div>
             <div class="board-wrap"><div class="board"></div><div class="pop hidden"></div></div>
             <div class="side">
               <div class="side-status"></div>
@@ -171,6 +173,9 @@ export class CoachGame {
     this.applySettings();
     el.addEventListener('click', (e) => this.onClick(e));
     if (!this.g) { location.hash = this.home; return; }
+    this.g.ev = this.g.ev || {}; // engine evaluation of every position (for badges, the eval bar and the game report)
+    bindReport(el, (i) => { if (this.state === 'over') { this.popEl.classList.add('hidden'); this.showPly(i); } });
+    loadBook().then(() => { if (!this.dead && this.viewPly == null) this.showBadges(); });
     this.init();
     this.chess = new Chess();
     for (const u of this.g.moves) this.chess.move(mvArgs(u));
@@ -185,11 +190,36 @@ export class CoachGame {
   }
 
   init() {}
-  save() { saveGame(this.g, this.key); }
-  preOpts() { return { depth: 14, movetime: 2500 }; }
+  save() { saveGame(this.g, this.skey); }
+  preOpts() { return { depth: 14, movetime: 2500, multipv: 2 }; }
+  oppName() { return `Computer ${levelLabel(this.g.elo)}`; }
+
+  // ---- evaluations of the game's positions
+  fenAt(ply) { const c = new Chess(); for (let k = 0; k < ply; k++) c.move(mvArgs(this.g.moves[k])); return c.fen(); }
+  recEv(ply, fen, lines) {
+    if (this.dead || !lines || ply > this.g.moves.length || this.fenAt(ply) !== fen) return false;
+    if (!putEv(this.g.ev, ply, evOf(ply, lines))) return false;
+    this.save();
+    return true;
+  }
+  pruneEv() { for (const k of Object.keys(this.g.ev)) if (+k > this.g.moves.length) delete this.g.ev[k]; }
+  showBadges() {
+    if (!S.get().settings.badges || this.viewPly != null || !this.board) return;
+    this.board.setBadges(lastBadges(new Chess().fen(), this.g.moves, this.g.ev));
+  }
+  updateBar(ply = this.viewPly != null ? this.viewPly + 1 : this.g.moves.length) {
+    const bar = $('.cg-ev', this.el);
+    if (!bar || !S.get().settings.evalBar) return;
+    const e = this.g.ev[ply] || (this.viewPly == null ? this.g.ev[ply - 1] : null);
+    const w = barPct(e);
+    bar.classList.toggle('flip', this.board.orientation === 'b');
+    if (w != null) { $('.evw', bar).style.height = `${w}%`; bar.title = `${e.m === 0 ? 'game over' : e.m != null ? `mate in ${Math.abs(e.m)}` : `${e.s > 0 ? '+' : ''}${(e.s / 100).toFixed(1)}`} (White's view)`; }
+  }
 
   applySettings() {
     this.applyBoard(this.board);
+    $('.play', this.el).classList.toggle('ev-on', !!S.get().settings.evalBar);
+    if (this.g && this.chess) { this.updateBar(); if (this.viewPly == null) this.showBadges(); }
     $('.board-area', this.el).classList.toggle('flip', S.get().settings.boardSide === 'right');
   }
   destroy() { this.dead = true; this.tok = Symbol(); stopEngine(); }
@@ -205,6 +235,7 @@ export class CoachGame {
   gameOver() {
     const c = this.chess;
     if (!c.isGameOver()) return false;
+    this.g.ev[this.g.moves.length] = terminalEv(c);
     if (c.isCheckmate()) this.finish(c.turn() === this.me ? 'loss' : 'win', 'checkmate');
     else this.finish('draw', c.isStalemate() ? 'stalemate' : c.isInsufficientMaterial() ? 'insufficient material' : c.isThreefoldRepetition() ? 'threefold repetition' : '50-move rule');
     return true;
@@ -218,6 +249,8 @@ export class CoachGame {
       const pre = { fen, res: null };
       pre.promise = analyse(fen, this.preOpts()).then((r) => { pre.res = r; pre.done = true; return r; });
       this.pre = pre;
+      const ply = this.g.moves.length;
+      pre.promise.then((r) => { if (r && this.recEv(ply, fen, r.lines)) { this.updateBar(); if (this.viewPly == null) this.showBadges(); } });
     }
     this.show();
   }
@@ -249,7 +282,7 @@ export class CoachGame {
     // 1. the best move in the position before your move
     let pre = this.pre && this.pre.fen === fen0 ? await this.pre.promise : null;
     if (tok !== this.tok) return null;
-    if (!pre || !pre.lines.length) { pre = await analyse(fen0, { depth: 12, movetime: 1500 }); if (tok !== this.tok) return null; }
+    if (!pre || !pre.lines.length) { pre = await analyse(fen0, { depth: 12, movetime: 1500 }); if (tok !== this.tok) return null; if (pre) this.recEv(ply, fen0, pre.lines); }
     // 2. the position after your move
     let post = null, sc1;
     const sc0 = pre && pre.lines[0] ? scoreFor(pre.lines[0].score, this.me, this.me) : null;
@@ -259,6 +292,14 @@ export class CoachGame {
       post = await analyse(c.fen(), { depth: 14, movetime: 2000 });
       if (tok !== this.tok) return null;
       if (post && post.lines[0]) sc1 = scoreFor(post.lines[0].score, c.turn(), this.me);
+    }
+    // the position after your move, for the badges / eval bar / report
+    const term = terminalEv(c);
+    if (term) this.g.ev[ply + 1] = term;
+    else if (post && post.lines[0]) this.recEv(ply + 1, c.fen(), post.lines);
+    else if (pre && pre.lines[0] && pre.bestmove === u) {
+      const e0 = evOf(ply, pre.lines);
+      if (e0) putEv(this.g.ev, ply + 1, { s: e0.s, m: e0.m, best: e0.pv[1] || null, pv: e0.pv.slice(1), d: Math.max(0, e0.d - 1) });
     }
     let cls = 'good', drop = 0;
     if (!sc0) cls = 'good'; // engine unavailable: no coaching
@@ -277,6 +318,7 @@ export class CoachGame {
     if (post && post.lines[0] && post.lines[0].score.mate > 0) mark.allowsMate = post.lines[0].score.mate;
     if (retry) { mark.first = retry.first || retry.cls; mark.firstDrop = retry.firstDrop != null ? retry.firstDrop : retry.drop; mark.retried = true; }
     this.g.marks[ply] = mark; this.save();
+    this.updateBar(); this.showBadges();
     return { mark, post };
   }
 
@@ -376,6 +418,7 @@ export class CoachGame {
     this.board.setArrows([]);
     this.chess.undo();
     this.g.moves.length = ply;
+    this.pruneEv();
     this.retryPly = ply;
     this.save();
     this.SND.move(true);
@@ -458,6 +501,7 @@ export class CoachGame {
       this.g.moves = []; this.chess = new Chess();
     }
     for (const k of Object.keys(this.g.marks)) if (+k >= this.g.moves.length) delete this.g.marks[k];
+    this.pruneEv();
     this.g.takebacks++;
     this.save();
     this.SND.move(true);
@@ -488,6 +532,17 @@ export class CoachGame {
     }
     this.viewPly = null;
     this.show();
+    this.startReport();
+  }
+
+  // the full game report (analyses what the game did not)
+  startReport() {
+    if (this.rep) return;
+    const opp = this.oppName();
+    this.rep = new Report({ moves: this.g.moves, ev: this.g.ev, names: { w: this.me === 'w' ? 'You' : opp, b: this.me === 'b' ? 'You' : opp }, sides: [this.me],
+      onUpdate: () => { this.save(); if (this.state === 'over' && !this.dead) { this.renderPanel(); if (this.viewPly == null) this.showBadges(); } },
+      isDead: () => this.dead });
+    this.rep.run();
   }
 
   recordResult(res, reason, sum) {
@@ -540,7 +595,9 @@ export class CoachGame {
       const mv = c.move(mvArgs(this.g.moves[i]));
       this.board.setPosition(c.board(), { lastMove: [mv.from, mv.to], check: kingInCheck(c) });
       this.board.setArrows([]);
+      this.board.setBadges(lastBadges(new Chess().fen(), this.g.moves, this.g.ev, i));
     }
+    this.updateBar(i + 1);
     this.renderMoves();
     this.renderPanel();
   }
@@ -597,6 +654,7 @@ export class CoachGame {
     const lm = lastMove || (last ? { from: last.from, to: last.to } : null);
     this.board.setPosition(c.board(), { lastMove: lm ? [lm.from, lm.to] : null, check: kingInCheck(c), animate: lastMove });
     if (this.state !== 'fix') this.board.setArrows(this.state === 'user' ? this.board.arrows : []);
+    this.showBadges(); this.updateBar();
     this.board.setMovable(this.state === 'user' ? this.me : null, dests(c));
     const turn = c.turn();
     $('.turn-dot', this.el).className = 'turn-dot ' + turn;
@@ -642,17 +700,20 @@ export class CoachGame {
   renderMoves() {
     const el = $('.moves', this.el);
     const c = new Chess();
+    const q = classifyAll(new Chess().fen(), this.g.moves, this.g.ev);
     el.innerHTML = this.g.moves.map((u, i) => {
       const num = c.moveNumber(), w = c.turn() === 'w';
       const mv = c.move(mvArgs(u));
       const mine = mv.color === this.me;
       const mk = this.g.marks[i];
       let tag = '';
-      if (mine && mk) {
+      const k = q[i];
+      if (k && (mine || k.cls !== 'good')) tag = badgeHTML(k.cls, true);
+      else if (mine && mk) {
         const cls = mk.cls;
         tag = cls === 'blunder' ? '<i class="bad">??</i>' : cls === 'mistake' ? '<i class="mist">?</i>' : cls === 'inaccuracy' ? '<i class="inacc">?!</i>' : cls === 'best' ? '<i class="ok">★</i>' : '<i class="ok">✓</i>';
-        if (mk.retried) tag = `<i class="ok" title="corrected after the coach stopped you">↺</i>` + tag;
       }
+      if (mine && mk && mk.retried) tag = `<i class="ok" title="corrected after the coach stopped you">↺</i>` + tag;
       return `<div class="mv ${mine ? 'me' : 'opp'} ${this.viewPly === i ? 'cur' : ''}" data-ply="${i}">${esc(`${num}${w ? '.' : '…'} ${mv.san}`)}${tag}</div>`;
     }).join('');
     if (this.viewPly == null) el.scrollTop = el.scrollHeight;
@@ -666,6 +727,7 @@ export class CoachGame {
       const sum = this.summary();
       const res = g.result === 'win' ? 'You won' : g.result === 'loss' ? 'You lost' : 'Draw';
       h += `<div class="msg ${g.result === 'win' ? 'good' : g.result === 'loss' ? 'bad' : 'info'}"><b>${res}</b> by ${esc(g.reason || '')} · accuracy <b>${sum.acc}%</b>${g.rdiff ? ` · game rating ${S.get().grating} (${g.rdiff > 0 ? '+' : ''}${g.rdiff})` : ''}</div>
+        ${this.rep ? this.rep.html() : ''}
         <div class="kv small"><span>★ best <b>${sum.n.best}</b></span><span>✓ good <b>${sum.n.good}</b></span><span>?! <b>${sum.n.inaccuracy}</b></span><span>? <b>${sum.n.mistake}</b></span><span>?? <b>${sum.n.blunder}</b></span><span>takebacks <b>${g.takebacks}</b></span><span>hints <b>${g.hints}</b></span></div>`;
       const vm = this.viewPly != null ? g.marks[this.viewPly] : null;
       if (vm && RANK[vm.cls] >= 1 && vm.best) {

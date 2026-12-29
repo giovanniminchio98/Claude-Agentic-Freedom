@@ -14,6 +14,7 @@ import { explainMove, NAME } from './explain.js';
 import { analyse, stopEngine, startEngine, engineAvailable, scoreFor } from './engine.js';
 import { winPct, moveAcc, CLS, RANK, esc, dests, kingInCheck, uciOf, mvArgs, sanLabel, pvSan, clean } from './coach.js';
 import { playTabs, threatsAgainst, openingOf } from './sparring.js';
+import { Report, bindReport, evOf, putEv, lastBadges, classifyAll, badgeHTML, loadBook } from './report.js';
 
 const KEY = 'chesspuzzles.duo';
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -110,10 +111,13 @@ export function viewDuoSetup(app) {
       <div class="small muted" style="margin:4px 0">💡 Suggestions per game</div>
       ${seg('sug', SUGS, cfg[c].sug, c)}
     </div>`;
+  // everything lives in a wrapper of its own, so its listeners go away with the page
+  app.innerHTML = '<div class="duo-setup"></div>';
+  const root = app.firstElementChild;
   const render = () => {
     const h2h = headToHead(cfg.w.name, cfg.b.name);
     const games = history().slice(-8).reverse();
-    app.innerHTML = `
+    root.innerHTML = `
       ${playTabs('duo')}
       <div class="card"><h2>👥 Two players, one iPad</h2>
         <p>Play a friend over the board. The computer only watches: a <b>live score</b> shows who's better (and by how much), and each player can ask for a <b>💡 suggestion</b> when not sure. Give the less experienced player more help — or a handicap — and it's a fair fight.</p>
@@ -143,14 +147,14 @@ export function viewDuoSetup(app) {
           <td>${g.acc ? `${g.acc.w}% / ${g.acc.b}%` : '—'}</td></tr>`).join('')}</table></div></div>` : ''}`;
   };
   render();
-  app.addEventListener('input', (e) => {
+  root.addEventListener('input', (e) => {
     const i = e.target.closest('.inp');
     if (!i) return;
     cfg[i.dataset.c].name = i.value; cfgSave(cfg);
-    const ob = app.querySelector(`.seg[data-k="oddsBy"] button[data-v="${i.dataset.c}"]`);
+    const ob = root.querySelector(`.seg[data-k="oddsBy"] button[data-v="${i.dataset.c}"]`);
     if (ob) ob.textContent = `${i.dataset.c === 'w' ? '♔' : '♚'} ${i.value}`;
   });
-  app.addEventListener('click', (e) => {
+  root.addEventListener('click', (e) => {
     if (e.target.id === 'swap' || e.target.id === 'rnd') {
       if (e.target.id === 'swap' || Math.random() < 0.5) { const w = cfg.w; cfg.w = cfg.b; cfg.b = w; cfg.oddsBy = OPP(cfg.oddsBy); cfg.todds = cfg.todds ? OPP(cfg.todds) : ''; }
       cfgSave(cfg); return render();
@@ -208,9 +212,11 @@ export class DuoGame {
     if (clk && clk.run) { clk.paused = clk.run; clk.run = null; this.save(); } // the app was closed: wait for ▶
     el.addEventListener('click', (e) => this.onClick(e));
     startEngine();
+    bindReport(el, (i) => { if (this.state === 'over') { this.popEl.classList.add('hidden'); this.showPly(i); } });
+    loadBook().then(() => { if (!this.dead && this.viewPly == null) this.show(); });
     this.applyView();
     this.show();
-    if (this.state === 'over') this.fillGaps();
+    if (this.state === 'over') this.startReport();
     else this.live();
     if (this.g.moves.length && !this.g.odds) this.findOpening();
     if (clk) this.timer = setInterval(() => this.tick(), 200);
@@ -218,7 +224,7 @@ export class DuoGame {
 
   destroy() { this.dead = true; this.atok = Symbol(); clearInterval(this.timer); clearTimeout(this.flipT); stopEngine(); if (this.state !== 'over') this.pauseClock(true); }
   save() { saveDuo(this.g); }
-  applySettings() { this.applyBoard(this.board); }
+  applySettings() { this.applyBoard(this.board); if (this.viewPly == null) this.show(); }
   name(c) { return this.g.p[c].name; }
   help(c) { return this.g.p[c].help; }
   live_() { return this.g.score === 'live' || this.state === 'over'; }
@@ -237,14 +243,7 @@ export class DuoGame {
   }
 
   // ---------------------------------------------------------------- engine: live score + gaps
-  setEv(ply, line) {
-    if (!line || !line.pv || !line.pv.length) return false;
-    const old = this.g.ev[ply];
-    if (old && old.d > line.depth) return false;
-    const sc = scoreFor(line.score, turnAt(ply), 'w');
-    this.g.ev[ply] = { s: sc.val, m: sc.mate != null ? sc.mate : null, best: line.pv[0], pv: line.pv.slice(0, 8), d: line.depth };
-    return true;
-  }
+  setEv(ply, lines) { return putEv(this.g.ev, ply, evOf(ply, lines)); }
 
   live() {
     if (this.dead || this.state === 'over') return;
@@ -252,17 +251,17 @@ export class DuoGame {
     const tok = (this.atok = Symbol());
     let last = 0;
     this.livePromise = analyse(fen, {
-      depth: 18, movetime: 2500,
+      depth: 18, movetime: 2500, multipv: 2,
       onInfo: (lines) => {
         if (tok !== this.atok || this.dead) return;
-        if (!this.setEv(ply, lines[0])) return;
+        if (!lines[0] || !this.setEv(ply, lines)) return;
         if (this.state === 'check' && lines[0].depth >= 10) return this.guardDecide(ply, false);
         const now = Date.now();
         if (now - last > 150) { last = now; this.renderScore(); }
       },
     }).then((r) => {
       if (tok !== this.atok || this.dead) return;
-      if (r && r.lines[0]) this.setEv(ply, r.lines[0]);
+      if (r && r.lines[0]) this.setEv(ply, r.lines);
       this.save();
       if (this.state === 'check') this.guardDecide(ply, true);
       this.feedback(ply - 1);
@@ -273,7 +272,7 @@ export class DuoGame {
 
   // positions the live analysis skipped (fast moves) or after the game: analyse them when the engine is free
   fillGaps() {
-    if (this.dead || this.state === 'check' || this.state === 'guard') return;
+    if (this.dead || this.state === 'check' || this.state === 'guard' || this.state === 'over') return;
     const n = this.g.moves.length;
     let i = -1;
     for (let k = this.state === 'over' ? n : n - 1; k >= 0; k--) if (!this.g.ev[k] || this.g.ev[k].d < 10) { i = k; break; }
@@ -281,9 +280,9 @@ export class DuoGame {
     const c = new Chess(this.g.fen0);
     for (let k = 0; k < i; k++) c.move(mvArgs(this.g.moves[k]));
     const tok = (this.atok = Symbol());
-    analyse(c.fen(), { depth: 12, movetime: this.state === 'over' ? 900 : 700 }).then((r) => {
+    analyse(c.fen(), { depth: 12, movetime: 700, multipv: 2 }).then((r) => {
       if (tok !== this.atok || this.dead) return;
-      if (r && r.lines[0]) this.setEv(i, r.lines[0]);
+      if (r && r.lines[0]) this.setEv(i, r.lines);
       else if (!r || !r.lines.length) this.g.ev[i] = { s: 0, m: null, best: null, pv: [], d: 99 }; // engine gave nothing
       this.save();
       if (this.state === 'over') this.renderPanel(); else this.renderMoves();
@@ -294,9 +293,22 @@ export class DuoGame {
   // the review is complete: store the accuracies
   analysed() {
     const rec = history().find((h) => h.id === this.g.id);
-    const acc = this.summary();
-    if (rec && !rec.acc) { rec.acc = { w: acc.w.acc, b: acc.b.acc }; S.save(); }
-    this.renderPanel();
+    const acc = this.rep.summary().acc;
+    if (rec && !rec.acc && acc.w != null) { rec.acc = { w: Math.round(acc.w), b: Math.round(acc.b) }; S.save(); }
+  }
+
+  startReport() {
+    if (this.rep) return;
+    this.rep = new Report({ fen0: this.g.fen0, moves: this.g.moves, ev: this.g.ev, names: { w: this.name('w'), b: this.name('b') }, sides: ['w', 'b'],
+      onUpdate: () => {
+        if (this.dead) return;
+        this.save();
+        if (this.rep.done) this.analysed();
+        this.renderPanel();
+        if (this.viewPly == null) this.show();
+      },
+      isDead: () => this.dead });
+    this.rep.run();
   }
 
   // quality of the move played at ply i (needs the evaluations before and after it)
@@ -564,7 +576,7 @@ export class DuoGame {
     stopEngine();
     this.root.classList.remove('noscore');
     this.show();
-    this.fillGaps();
+    this.startReport();
   }
 
   summary() {
@@ -614,6 +626,7 @@ export class DuoGame {
       const mv = c.move(mvArgs(this.g.moves[i]));
       this.board.setPosition(c.board(), { lastMove: [mv.from, mv.to], check: kingInCheck(c) });
       this.board.setArrows([]);
+      this.board.setBadges(lastBadges(this.g.fen0, this.g.moves, this.g.ev, i));
     }
     const e = m && RANK[m.cls] >= 1 ? this.g.ev[i] : this.g.ev[i + 1];
     this.renderScore(e || null);
@@ -677,7 +690,10 @@ export class DuoGame {
         else arrows.push({ from: s.best.slice(0, 2), to: s.best.slice(2, 4), color: 'g' });
       }
     }
-    if (this.viewPly == null) { this.board.setArrows(arrows); this.board.setMarks(marks); }
+    if (this.viewPly == null) {
+      this.board.setArrows(arrows); this.board.setMarks(marks);
+      if (S.get().settings.badges && this.live_()) this.board.setBadges(lastBadges(this.g.fen0, this.g.moves, this.g.ev));
+    }
     this.renderStrips();
     this.renderScore();
     this.renderPanel();
@@ -790,12 +806,13 @@ export class DuoGame {
   movesHTML() {
     const c = new Chess(this.g.fen0);
     const showMarks = this.live_();
+    const cls = showMarks ? classifyAll(this.g.fen0, this.g.moves, this.g.ev) : [];
     let h = '';
     this.g.moves.forEach((u, i) => {
       const num = c.moveNumber(), w = c.turn() === 'w';
       const mv = c.move(mvArgs(u));
-      const m = showMarks ? this.mark(i) : null;
-      const tag = !m ? '' : m.cls === 'blunder' ? '<i class="bad">??</i>' : m.cls === 'mistake' ? '<i class="mist">?</i>' : m.cls === 'inaccuracy' ? '<i class="inacc">?!</i>' : m.cls === 'best' ? '<i class="ok">★</i>' : '';
+      const k = cls[i];
+      const tag = k && k.cls !== 'good' ? badgeHTML(k.cls, true) : '';
       h += `${w ? `<span class="mn">${num}.</span>` : i === 0 ? `<span class="mn">${num}…</span>` : ''}<span class="mv2 ${this.viewPly === i ? 'cur' : ''}" data-ply="${i}">${esc(mv.san)}${tag}</span> `;
     });
     return h || '<span class="muted">No moves yet — White starts.</span>';
@@ -856,20 +873,14 @@ export class DuoGame {
   }
 
   reviewHTML() {
-    const g = this.g, sum = this.summary();
+    const g = this.g;
     const n = g.moves.length;
-    let done = 0;
-    for (let i = 0; i <= n; i++) if (g.ev[i] && g.ev[i].d >= 10) done++;
+    const done = this.rep && this.rep.done ? n + 1 : 0;
     const res = g.result === 'd' ? '½–½ Draw' : `${g.result === 'w' ? '1–0' : '0–1'} · <b>${esc(this.name(g.result))}</b> wins`;
     let h = `<div class="msg ${g.result === 'd' ? 'info' : 'good'}">${res} by ${esc(g.reason || '')}</div>`;
     if (g.opening) h += `<div class="small">📖 ${esc(g.opening)}</div>`;
-    if (done < n + 1) h += `<div class="small muted">🔍 Analysing the game… ${done}/${n + 1} positions</div>`;
-    h += `<table class="tbl duo-sum"><tr><th></th><th>♔ ${esc(this.name('w'))}</th><th>♚ ${esc(this.name('b'))}</th></tr>
-      <tr><td>Accuracy</td><td><b>${sum.w.acc}%</b></td><td><b>${sum.b.acc}%</b></td></tr>
-      <tr><td>★ best / ✓ good</td><td>${sum.w.n.best} / ${sum.w.n.good}</td><td>${sum.b.n.best} / ${sum.b.n.good}</td></tr>
-      <tr><td>?! / ? / ??</td><td>${sum.w.n.inaccuracy} / ${sum.w.n.mistake} / ${sum.w.n.blunder}</td><td>${sum.b.n.inaccuracy} / ${sum.b.n.mistake} / ${sum.b.n.blunder}</td></tr>
-      <tr><td>💡 suggestions</td><td>${g.p.w.used}</td><td>${g.p.b.used}</td></tr>
-      ${g.p.w.guard + g.p.b.guard ? `<tr><td>🛡 blunders caught</td><td>${g.p.w.guard}</td><td>${g.p.b.guard}</td></tr>` : ''}</table>`;
+    if (this.rep) h += this.rep.html();
+    h += `<div class="small">💡 Suggestions used: ${esc(this.name('w'))} <b>${g.p.w.used}</b> · ${esc(this.name('b'))} <b>${g.p.b.used}</b>${g.p.w.guard + g.p.b.guard ? ` · 🛡 blunders caught: <b>${g.p.w.guard}</b> / <b>${g.p.b.guard}</b>` : ''}</div>`;
     h += this.chart(true);
     h += '<div class="small muted">White\'s winning chances move by move (white area = White better). Dots = mistakes (white ring: White\'s, black ring: Black\'s) — tap one.</div>';
     const vi = this.viewPly;
