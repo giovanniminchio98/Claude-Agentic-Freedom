@@ -1495,7 +1495,7 @@ function renderSettings(root) {
     <label class="set"><input type="checkbox" id="s-anim" ${s.anim ? 'checked' : ''}> Animate moves</label>
     <label class="set"><input type="checkbox" id="s-coords" ${s.coords ? 'checked' : ''}> Board coordinates</label>
     <label class="set"><input type="checkbox" id="s-next" ${s.autoNext ? 'checked' : ''}> <span class="lbl">Auto next puzzle after solving</span></label>
-    <label class="set">Board colours <select id="s-theme">${['green', 'brown', 'blue', 'grey'].map((t) => `<option ${t === s.boardTheme ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label class="set">Board colours <select id="s-theme">${['green', 'brown', 'blue', 'grey'].map((t) => `<option ${t === s.boardTheme ? 'selected' : ''}>${t}</option>`).join('')}</select> <span class="small muted">(Neon and Castle have their own board)</span></label>
     <label class="set">Daily goal <input type="number" id="s-goal" min="5" max="200" value="${s.dailyGoal}"> puzzles</label>
     <label class="set">My rating <input type="number" id="s-rating" min="400" max="3000" value="${st.rating}"> <span class="small muted">(set it if you know it, e.g. from your Lichess puzzle rating)</span></label>
     </div>
@@ -1580,6 +1580,9 @@ const UI_STYLES = {
   light: ['Light', 'light', 'flat', '#f3f4f1'],
   minimal: ['Minimal (paper)', 'light', 'paper', '#f6f5f1'],
   club: ['Club (warm, book-like)', 'light', 'flat', '#ece5d6'],
+  riviera: ['Riviera (bright, navy & terracotta)', 'light', 'flat', '#fffdf8'],
+  neon: ['Neon (extravagant)', 'dark', 'neon', '#0e0420'],
+  castle: ['Castle (medieval, 3D pieces)', 'light', 'castle', '#2f1c10'],
 };
 function applyUi() {
   const s = S.get().settings;
