@@ -614,7 +614,8 @@ b.due { color: var(--half); }
   border: 1px solid var(--line); background: var(--card2); color: var(--text); cursor: pointer; }
 #board-tools .bt:hover { filter: brightness(1.1); }
 #board-tools .bt-live { background: var(--accent2); border-color: var(--accent2); color: #fff; }
-.bt-pos { font-size: .78rem; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 0; }
+.bt-pos { font-size: .78rem; font-variant-numeric: tabular-nums; color: var(--muted); width: 4.4em; text-align: center; white-space: nowrap; flex: 0 0 auto; }
+#board-tools .bt-live.off { visibility: hidden; } /* the space stays: the arrows never move */
 #board-tools.peeking .bt-pos { color: var(--text); font-weight: 700; }
 #board-tools.floating { position: fixed; z-index: 50; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: calc(var(--rad, 10px) + 4px); box-shadow: 0 4px 16px #0005; }
 .goal-bar { flex-wrap: nowrap; } .goal-bar .goal-text { min-width: 0; }

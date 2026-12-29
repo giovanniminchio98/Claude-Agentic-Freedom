@@ -54,7 +54,7 @@ function update() {
   nav.hidden = !game;
   const pk = game && game.closest('[data-peek]') || document.querySelector('#app [data-peek]');
   setText(tools.querySelector('.bt-pos'), pk ? pk.dataset.peek : '');
-  tools.querySelector('.bt-live').hidden = !pk;
+  tools.querySelector('.bt-live').classList.toggle('off', !pk); // keeps its place, so ◀ ▶ never move
   tools.classList.toggle('peeking', !!pk);
   if (active !== de.hasAttribute('data-focus')) de.toggleAttribute('data-focus', active);
   if (!active) return;
