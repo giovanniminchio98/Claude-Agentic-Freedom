@@ -12,7 +12,7 @@ import { Board } from './board.js';
 import * as S from './store.js';
 import { explainMove, NAME } from './explain.js';
 import { analyse, stopEngine, startEngine, engineAvailable, scoreFor } from './engine.js';
-import { winPct, moveAcc, CLS, RANK, esc, dests, kingInCheck, uciOf, mvArgs, sanLabel, pvSan, clean } from './coach.js';
+import { winPct, moveAcc, CLS, RANK, esc, shortDate, dests, kingInCheck, uciOf, mvArgs, sanLabel, pvSan, clean } from './coach.js';
 import { playTabs, threatsAgainst, openingOf } from './sparring.js';
 import { Report, bindReport, evOf, putEv, paintBar, lastBadges, classifyAll, badgeHTML, loadBook, greatMoves, kindLabel, GREAT_WHY } from './report.js';
 
@@ -142,7 +142,7 @@ export function viewDuoSetup(app) {
         <button class="btn primary big-btn" id="go">${ongoing ? 'Start a new game (the current one is dropped)' : '▶ Start the game'}</button>
       </div>
       ${games.length ? `<div class="card"><h3>Recent games</h3><div class="tbl-wrap"><table class="tbl"><tr><th>Date</th><th>♔ White</th><th>♚ Black</th><th>Result</th><th>Accuracy</th></tr>
-        ${games.map((g) => `<tr><td>${new Date(g.t).toLocaleDateString()}</td><td>${esc(g.w)}</td><td>${esc(g.b)}</td>
+        ${games.map((g) => `<tr><td class="nw">${shortDate(g.t)}</td><td>${esc(g.w)}</td><td>${esc(g.b)}</td>
           <td>${g.res === 'w' ? '1–0' : g.res === 'b' ? '0–1' : '½–½'} <span class="small muted">${esc(g.reason || '')}</span></td>
           <td>${g.acc ? `${g.acc.w}% / ${g.acc.b}%` : '—'}</td></tr>`).join('')}</table></div></div>` : ''}`;
   };

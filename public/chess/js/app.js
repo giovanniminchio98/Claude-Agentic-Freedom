@@ -5,7 +5,7 @@ import { explainLine, explainMove, NAME } from './explain.js';
 import * as S from './store.js';
 import { makeSounds, unlock as unlockAudio, audioStatus } from './sound.js';
 import { startEngine, analyse, stopEngine, scoreFor, verdict, engineAvailable } from './engine.js';
-import { viewCoachSetup, CoachGame, winPct } from './coach.js';
+import { viewCoachSetup, CoachGame, winPct, shortDate } from './coach.js';
 import { viewSparSetup, SparGame, playTabs, WEAK } from './sparring.js';
 import { viewDuoSetup, DuoGame } from './duo.js';
 import { viewOpenings, viewOpening, OpeningTrainer, statsHTML as opStatsHTML, loadIndex as loadOpIndex, loadPuz, puzStat, dueOf } from './openings.js';
@@ -1190,7 +1190,7 @@ function viewTestMenu() {
     <div class="card"><h2>🎯 Test your skills</h2><p class="muted">Tests are separate from training: they measure, training improves. Do a placement test every few weeks to see your progress.</p></div>
     <div class="grid2">
       <div class="card"><h3>📏 Placement test</h3><p>20 mixed puzzles that adapt to you: solve one and the next is harder, miss one and it gets easier. At the end you get an estimated rating and a theme-by-theme report.</p>
-        <p class="small muted">No time limit — think as in a real game. ~10–15 minutes.${lastTest ? ` Last result: <b>${lastTest.rating}</b> (${new Date(lastTest.t).toLocaleDateString()})` : ''}</p>
+        <p class="small muted">No time limit — think as in a real game. ~10–15 minutes.${lastTest ? ` Last result: <b>${lastTest.rating}</b> (${shortDate(lastTest.t)})` : ''}</p>
         <a class="btn primary" href="#/placement">Start placement test</a></div>
       <div class="card"><h3>⚡ Puzzle rush</h3><p>Solve as many as you can against the clock. Starts easy and gets harder. 3 mistakes and it's over. Trains speed and pattern recognition.</p>
         <p class="small muted">Best: 3 min <b>${st.rushBest['3'] || 0}</b> · 5 min <b>${st.rushBest['5'] || 0}</b> · survival <b>${st.rushBest.survival || 0}</b></p>
@@ -1272,8 +1272,8 @@ function finishPlacement(results) {
     <div class="big">${rating}</div><p>Estimated puzzle rating (${levelName(band)}). You solved <b>${results.filter((r) => r.s).length}/${results.length}</b>.</p>
     <p class="muted small">Puzzle ratings run a bit higher than game ratings on most sites — compare test results with each other over time.</p>
     <div class="row gap wrap"><button class="btn primary" id="set-r">Use ${rating} as my rating</button><a class="btn" href="#/level/${band}">Train at level ${band}</a><a class="btn ghost" href="#/">Home</a></div></div>
-    <div class="card"><h3>Theme report</h3><table class="tbl"><tr><th>Theme</th><th>Result</th><th></th></tr>
-      ${rows.map(([k, v]) => `<tr><td>${esc(themeName(k))}</td><td>${v.ok}/${v.n}</td><td><a href="#/set/${band}/${k}">train</a> · <a href="#/learn/${k}">learn</a></td></tr>`).join('')}</table></div>
+    <div class="card"><h3>Theme report</h3><div class="tbl-wrap"><table class="tbl"><tr><th>Theme</th><th>Result</th><th></th></tr>
+      ${rows.map(([k, v]) => `<tr><td>${esc(themeName(k))}</td><td>${v.ok}/${v.n}</td><td><a href="#/set/${band}/${k}">train</a> · <a href="#/learn/${k}">learn</a></td></tr>`).join('')}</table></div></div>
     <div class="card"><h3>Puzzles of the test</h3><div class="chips">${results.map((r, i) => `<a class="chip ${r.s ? 'ok' : 'bad'}" href="#/p/${r.band}/${r.id}">${i + 1}. ${r.pr} ${r.s ? '✓' : '✗'}</a>`).join('')}</div>
       <p class="small muted">Tap a puzzle to replay it with the full explanation.</p></div>`;
   $('#set-r').onclick = () => { st.rating = rating; st.rd = Math.min(st.rd, 150); S.save(); nav('#/'); };
@@ -1423,12 +1423,12 @@ async function viewStats() {
   const sp = S.spar();
   const act = [...h.slice(-40).map((x) => ({ t: x.t, kind: 'p', x })), ...cg.slice(-40).map((x) => ({ t: x.t, kind: 'g', x })), ...sp.games.slice(-40).map((x) => ({ t: x.t, kind: 's', x })), ...S.op().sessions.slice(-40).map((x) => ({ t: x.t, kind: 'o', x }))].sort((a, b) => b.t - a.t).slice(0, 40);
   const actRows = act.map(({ kind, x }) => kind === 'o'
-    ? `<tr><td>📖 Opening</td><td><a href="#/openings/${x.id}">${esc(opName(x.id))}</a> ${x.c === 'w' ? '♔' : '♚'} · ${x.mode === 'practice' ? '🎯 practice' : '📖 learn'} · to move ${Math.ceil(x.plies / 2)}</td><td class="${x.mode === 'practice' && x.n ? (x.ok === x.n ? 'up' : x.ok < x.n / 2 ? 'down' : '') : ''}">${x.mode === 'practice' && x.n ? `${x.ok}/${x.n} first try` : 'Learned'}</td><td>known ${Math.round((x.m1 || 0) * 100)}%${x.m1 > x.m0 ? ` <span class="up">+${Math.round((x.m1 - x.m0) * 100)}</span>` : ''}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
+    ? `<tr><td>📖 Opening</td><td><a href="#/openings/${x.id}">${esc(opName(x.id))}</a> ${x.c === 'w' ? '♔' : '♚'} · ${x.mode === 'practice' ? '🎯 practice' : '📖 learn'} · to move ${Math.ceil(x.plies / 2)}</td><td class="${x.mode === 'practice' && x.n ? (x.ok === x.n ? 'up' : x.ok < x.n / 2 ? 'down' : '') : ''}">${x.mode === 'practice' && x.n ? `${x.ok}/${x.n} first try` : 'Learned'}</td><td>known ${Math.round((x.m1 || 0) * 100)}%${x.m1 > x.m0 ? ` <span class="up">+${Math.round((x.m1 - x.m0) * 100)}</span>` : ''}</td><td class="muted small nw">${shortDate(x.t)}</td></tr>`
     : kind === 's'
-    ? `<tr><td>🥊 Sparring</td><td>vs bot ${x.level} ${x.color === 'w' ? '♔' : '♚'} · ${x.acc}%</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'down' : ''}">${x.res === 'win' ? 'Won' : x.res === 'loss' ? 'Lost' : 'Draw'}</td><td><span class="muted">unrated</span> · bot → ${x.next}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
+    ? `<tr><td>🥊 Sparring</td><td>vs bot ${x.level} ${x.color === 'w' ? '♔' : '♚'} · ${x.acc}%</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'down' : ''}">${x.res === 'win' ? 'Won' : x.res === 'loss' ? 'Lost' : 'Draw'}</td><td><span class="muted">unrated</span> · bot → ${x.next}</td><td class="muted small nw">${shortDate(x.t)}</td></tr>`
     : kind === 'p'
-    ? `<tr><td>🧩 ${x.band === 'my' ? 'My game puzzle' : String(x.band).startsWith('op:') ? 'Opening puzzle' : 'Puzzle'}</td><td><a href="#/p/${x.band}/${x.id}">${x.pr}</a> · ${esc(themeName(x.theme))}</td><td class="${x.s === 1 ? 'up' : x.s > 0 ? '' : 'down'}">${x.s === 1 ? 'Solved' : x.s > 0 ? 'With hint' : 'Missed'}</td><td>${x.d ? `${x.r} <span class="${x.d > 0 ? 'up' : 'down'}">${x.d > 0 ? '+' : ''}${x.d}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`
-    : `<tr><td>♟ Game</td><td>vs ${lvl(x.elo)} ${x.color === 'w' ? '♔' : '♚'} · ${x.acc}%</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'down' : ''}">${x.res === 'win' ? 'Won' : x.res === 'loss' ? 'Lost' : 'Draw'}</td><td>${x.r != null && x.rated !== false ? `${x.r} <span class="${x.d > 0 ? 'up' : x.d < 0 ? 'down' : 'muted'}">${x.d > 0 ? '+' : ''}${x.d || 0}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small">${new Date(x.t).toLocaleDateString()}</td></tr>`).join('');
+    ? `<tr><td>🧩 ${x.band === 'my' ? 'My game puzzle' : String(x.band).startsWith('op:') ? 'Opening puzzle' : 'Puzzle'}</td><td><a href="#/p/${x.band}/${x.id}">${x.pr}</a> · ${esc(themeName(x.theme))}</td><td class="${x.s === 1 ? 'up' : x.s > 0 ? '' : 'down'}">${x.s === 1 ? 'Solved' : x.s > 0 ? 'With hint' : 'Missed'}</td><td>${x.d ? `${x.r} <span class="${x.d > 0 ? 'up' : 'down'}">${x.d > 0 ? '+' : ''}${x.d}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small nw">${shortDate(x.t)}</td></tr>`
+    : `<tr><td>♟ Game</td><td>vs ${lvl(x.elo)} ${x.color === 'w' ? '♔' : '♚'} · ${x.acc}%</td><td class="${x.res === 'win' ? 'up' : x.res === 'loss' ? 'down' : ''}">${x.res === 'win' ? 'Won' : x.res === 'loss' ? 'Lost' : 'Draw'}</td><td>${x.r != null && x.rated !== false ? `${x.r} <span class="${x.d > 0 ? 'up' : x.d < 0 ? 'down' : 'muted'}">${x.d > 0 ? '+' : ''}${x.d || 0}</span>` : '<span class="muted">unrated</span>'}</td><td class="muted small nw">${shortDate(x.t)}</td></tr>`).join('');
   const ts = S.themeStats();
   const rows = Object.entries(ts).filter(([k]) => THEMES[k] && THEMES[k].group).sort((a, b) => a[1].ok / a[1].n - b[1].ok / b[1].n);
   const byBand = {};
@@ -1462,12 +1462,12 @@ async function viewStats() {
     <div class="card"><h3>History <span class="muted small">(🧩 puzzle / ♟ game / 🥊 sparring / 📖 opening — and what each changed)</span></h3>
       ${actRows ? `<div class="tbl-wrap"><table class="tbl">${actRows}</table></div>` : '<p class="muted">Nothing yet.</p>'}</div>
     <div class="card"><h3>By theme <span class="muted small">(weakest first)</span></h3>
-      ${rows.length ? `<table class="tbl"><tr><th>Theme</th><th>Solved</th><th>Accuracy</th><th>Avg time</th><th></th></tr>${rows.map(([k, v]) =>
-        `<tr><td><a href="#/learn/${k}">${esc(themeName(k))}</a></td><td>${v.ok}/${v.n}</td><td><div class="bar"><div style="width:${(v.ok / v.n) * 100}%"></div></div></td><td>${fmtMs(v.ms / v.n)}</td><td><a href="#/set/${bandOf(st.rating)}/${k}">train</a></td></tr>`).join('')}</table>`
+      ${rows.length ? `<div class="tbl-wrap"><table class="tbl"><tr><th>Theme</th><th>Solved</th><th>Accuracy</th><th>Avg time</th><th></th></tr>${rows.map(([k, v]) =>
+        `<tr><td><a href="#/learn/${k}">${esc(themeName(k))}</a></td><td>${v.ok}/${v.n}</td><td><div class="bar"><div style="width:${(v.ok / v.n) * 100}%"></div></div></td><td>${fmtMs(v.ms / v.n)}</td><td><a href="#/set/${bandOf(st.rating)}/${k}">train</a></td></tr>`).join('')}</table></div>`
       : '<p class="muted">No data yet.</p>'}</div>
-    <div class="card"><h3>By level</h3>${Object.keys(byBand).length ? `<table class="tbl"><tr><th>Level</th><th>Solved</th><th>Accuracy</th><th>Avg time</th></tr>${Object.entries(byBand).sort((a, b) => a[0] - b[0]).map(([b, v]) =>
-      `<tr><td>${b}</td><td>${v.ok}/${v.n}</td><td>${Math.round((v.ok / v.n) * 100)}%</td><td>${fmtMs(v.ms / v.n)}</td></tr>`).join('')}</table>` : '<p class="muted">No data yet.</p>'}</div>
-    <div class="card"><h3>Tests</h3>${st.tests.length ? st.tests.map((t) => `<div>${new Date(t.t).toLocaleDateString()} — placement <b>${t.rating}</b> (${t.ok}/${t.n})</div>`).join('') : '<p class="muted">No tests yet.</p>'}
+    <div class="card"><h3>By level</h3>${Object.keys(byBand).length ? `<div class="tbl-wrap"><table class="tbl"><tr><th>Level</th><th>Solved</th><th>Accuracy</th><th>Avg time</th></tr>${Object.entries(byBand).sort((a, b) => a[0] - b[0]).map(([b, v]) =>
+      `<tr><td>${b}</td><td>${v.ok}/${v.n}</td><td>${Math.round((v.ok / v.n) * 100)}%</td><td>${fmtMs(v.ms / v.n)}</td></tr>`).join('')}</table></div>` : '<p class="muted">No data yet.</p>'}</div>
+    <div class="card"><h3>Tests</h3>${st.tests.length ? st.tests.map((t) => `<div>${shortDate(t.t)} — placement <b>${t.rating}</b> (${t.ok}/${t.n})</div>`).join('') : '<p class="muted">No tests yet.</p>'}
       <p class="small">Rush best: 3 min ${st.rushBest['3'] || 0} · 5 min ${st.rushBest['5'] || 0} · survival ${st.rushBest.survival || 0}</p></div>
 `;
 }

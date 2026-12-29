@@ -9,7 +9,7 @@ import * as S from './store.js';
 import { THEMES } from './themes.js';
 import { explainMove, NAME } from './explain.js';
 import { startEngine, engineAvailable, scoreFor, analyse } from './engine.js';
-import { CoachGame, loadGame, saveGame, winPct, RANK, CLS, esc, sanLabel, mvArgs, clean, kingInCheck, uciOf } from './coach.js';
+import { CoachGame, loadGame, saveGame, winPct, RANK, CLS, esc, shortDate, sanLabel, mvArgs, clean, kingInCheck, uciOf } from './coach.js';
 import { greatMoves, badgeHTML, kindLabel, GREAT_WHY } from './report.js';
 
 const KEY = 'chesspuzzles.spar';
@@ -227,15 +227,15 @@ export function viewSparSetup(app) {
     </div>
     <div class="card"><h3>🧠 Your weakness profile</h3>
       ${weak.length ? `<p class="small muted">What your mistakes in sparring games were (mistakes and blunders only). Smart training gives you more puzzles of these themes.</p>
-        <table class="tbl">${weak.map(([k, n]) => `<tr><td><b>${esc(WEAK[k][0])}</b><div class="small muted">${esc(WEAK[k][1])}</div></td>
+        <div class="tbl-wrap"><table class="tbl">${weak.map(([k, n]) => `<tr><td><b>${esc(WEAK[k][0])}</b><div class="small muted">${esc(WEAK[k][1])}</div></td>
           <td style="width:30%"><div class="bar"><div style="width:${(n / wMax) * 100}%"></div></div><span class="small">${n}</span></td>
-          <td><a class="btn small-btn" href="#/set/${band}/${WEAK[k][2][0]}">Train ${esc(THEMES[WEAK[k][2][0]] ? THEMES[WEAK[k][2][0]].name : '')}</a></td></tr>`).join('')}</table>`
+          <td><a class="btn small-btn" href="#/set/${band}/${WEAK[k][2][0]}">Train ${esc(THEMES[WEAK[k][2][0]] ? THEMES[WEAK[k][2][0]].name : '')}</a></td></tr>`).join('')}</table></div>`
       : '<p class="muted">Play a few games and your profile appears here.</p>'}
       <p class="small">🛡 Threat checks right: <b>${sp.quiz.n ? Math.round((sp.quiz.ok / sp.quiz.n) * 100) : 0}%</b> (${sp.quiz.ok}/${sp.quiz.n}) · ⚡ chances found: <b>${sp.opp.n ? Math.round((sp.opp.found / sp.opp.n) * 100) : 0}%</b> (${sp.opp.found}/${sp.opp.n})</p></div>
     <div class="card"><div class="row between wrap gap"><div><h3 style="margin:0">🧩 Puzzles from your games</h3><div class="small muted">${nMine} position${nMine === 1 ? '' : 's'} where you went wrong. They come back in Review (1, 3, 7, 21 days).</div></div>
       ${nMine ? '<a class="btn" href="#/mine">Practise them</a>' : ''}</div></div>
     ${games.length ? `<div class="card"><h3>Recent sparring games</h3><div class="tbl-wrap"><table class="tbl"><tr><th>Date</th><th>Bot</th><th>Result</th><th>Accuracy</th><th>?? / ?</th><th>Bot after</th></tr>
-      ${games.slice(-10).reverse().map((g) => `<tr><td>${new Date(g.t).toLocaleDateString()}${g.tc ? ` · ⏱ ${g.tc}` : ''}</td><td>${g.level} ${g.color === 'w' ? '♔' : '♚'}</td>
+      ${games.slice(-10).reverse().map((g) => `<tr><td class="nw">${shortDate(g.t)}${g.tc ? `<div class="small muted">⏱ ${g.tc}</div>` : ''}</td><td>${g.level} ${g.color === 'w' ? '♔' : '♚'}</td>
         <td class="${g.res === 'win' ? 'up' : g.res === 'loss' ? 'down' : ''}">${g.res === 'win' ? 'Won' : g.res === 'loss' ? 'Lost' : 'Draw'}</td><td>${g.acc != null ? `${g.acc}%` : '—'}</td>
         <td>${g.n.blunder} / ${g.n.mistake}</td><td>${g.next} <span class="${g.next > g.level ? 'up' : g.next < g.level ? 'down' : 'muted'}">${g.next >= g.level ? '+' : ''}${g.next - g.level}</span></td></tr>`).join('')}</table></div></div>` : ''}`;
   app.querySelector('.seg[data-k="color"]').addEventListener('click', (e) => {

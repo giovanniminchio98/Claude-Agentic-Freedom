@@ -10,6 +10,12 @@ import { analyse, stopEngine, startEngine, scoreFor, verdict, engineAvailable } 
 import { Report, bindReport, evOf, putEv, terminalEv, lastBadges, paintBar, loadBook, classifyAll, badgeHTML, combineAcc } from './report.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
+// short dates for tables: the time today, "29 Dec" this year, "29 Dec 25" before
+export function shortDate(t) {
+  const d = new Date(t), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleDateString(undefined, d.getFullYear() === now.getFullYear() ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: '2-digit' });
+}
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const GAME_KEY = 'chesspuzzles.coach';
@@ -124,10 +130,10 @@ export function viewCoachSetup(app) {
       <p class="small muted" id="strict-desc">${esc(STRICT[cs.strict][1])}</p>
       <button class="btn primary big-btn" id="go">${ongoing ? 'Start a new game (the current one is dropped)' : 'Start game'}</button>
     </div>
-    ${games.length ? `<div class="card"><h3>Recent games</h3><table class="tbl"><tr><th>Date</th><th>Vs</th><th>Result</th><th>Accuracy</th><th>?? / ? / ?!</th><th>Rating</th></tr>
-      ${games.map((g) => `<tr><td>${new Date(g.t).toLocaleDateString()}</td><td>${levelLabel(g.elo)} ${g.color === 'w' ? '♔' : '♚'}</td>
+    ${games.length ? `<div class="card"><h3>Recent games</h3><div class="tbl-wrap"><table class="tbl"><tr><th>Date</th><th>Vs</th><th>Result</th><th>Accuracy</th><th>?? / ? / ?!</th><th>Rating</th></tr>
+      ${games.map((g) => `<tr><td class="nw">${shortDate(g.t)}</td><td>${levelLabel(g.elo)} ${g.color === 'w' ? '♔' : '♚'}</td>
         <td class="${g.res === 'win' ? 'up' : g.res === 'loss' ? 'down' : ''}">${g.res === 'win' ? 'Won' : g.res === 'loss' ? 'Lost' : 'Draw'}</td>
-        <td>${g.acc}%</td><td>${g.n.blunder} / ${g.n.mistake} / ${g.n.inaccuracy}</td><td>${g.r != null ? `${g.r} <span class="${g.d > 0 ? 'up' : g.d < 0 ? 'down' : 'muted'}">${g.d > 0 ? '+' : ''}${g.d || 0}</span>` : ''}</td></tr>`).join('')}</table></div>` : ''}`;
+        <td>${g.acc}%</td><td>${g.n.blunder} / ${g.n.mistake} / ${g.n.inaccuracy}</td><td>${g.r != null ? `${g.r} <span class="${g.d > 0 ? 'up' : g.d < 0 ? 'down' : 'muted'}">${g.d > 0 ? '+' : ''}${g.d || 0}</span>` : ''}</td></tr>`).join('')}</table></div></div>` : ''}`;
   app.querySelectorAll('.seg').forEach((s) => s.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;

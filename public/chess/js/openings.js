@@ -9,7 +9,7 @@ import { Board } from './board.js';
 import { NAME, VALUE, attacksFrom, boardMap, pinsAndSkewers, the } from './explain.js';
 import * as S from './store.js';
 import { analyse, stopEngine, startEngine, scoreFor, verdict, engineAvailable } from './engine.js';
-import { dests, kingInCheck, esc, saveGame, winPct, LEVELS } from './coach.js';
+import { dests, kingInCheck, esc, saveGame, winPct, LEVELS, shortDate } from './coach.js';
 import { TRAPS, trapsFor, trapsListHTML } from './traps.js';
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -755,6 +755,6 @@ export async function statsHTML() {
     ${extra}<div class="kv small"><span>Lines played <b>${o.sessions.length}</b></span><span>Practice first-try accuracy <b>${n ? pct(ok / n) : '—'}</b></span><span>Positions known <b>${rows.reduce((a, [, p]) => a + (p.known || 0), 0)}</b></span></div>
     <div class="tbl-wrap"><table class="tbl"><tr><th>Opening</th><th>Side</th><th>Known</th><th>Main line</th><th>First try</th><th>Due</th><th>Last</th></tr>
     ${rows.sort((a, b) => b[1].t - a[1].t).map(([k, p]) => { const [id, c] = k.split(':'); return `<tr><td><a href="#/openings/${id}">${esc(nm(id))}</a></td><td>${c === 'w' ? '♔' : '♚'}</td>
-      <td>${bar(p.m)} ${pct(p.m)} <span class="muted small">${p.known}/${p.tot}</span></td><td>${p.ml ? `${p.ml[0]}/${p.ml[1]}` : ''}</td><td>${p.n ? pct(p.ok / p.n) : '—'}</td><td>${dueOf(p) || ''}</td><td>${new Date(p.t).toLocaleDateString()}</td></tr>`; }).join('')}
+      <td>${bar(p.m)} ${pct(p.m)} <span class="muted small">${p.known}/${p.tot}</span></td><td>${p.ml ? `${p.ml[0]}/${p.ml[1]}` : ''}</td><td>${p.n ? pct(p.ok / p.n) : '—'}</td><td>${dueOf(p) || ''}</td><td class="nw">${shortDate(p.t)}</td></tr>`; }).join('')}
     </table></div></div>`;
 }
