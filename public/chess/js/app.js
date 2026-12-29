@@ -1482,7 +1482,7 @@ function renderSettings(root) {
   root.innerHTML = `<div class="card">${inModal ? '<p class="small muted">Changes apply right away.</p>'
       : `<div class="row between"><h2>⚙ Settings</h2><a class="btn primary" href="${last || '#/'}">✕ Close</a></div>`}
     <h3 style="margin-top:0">Look</h3>
-    <label class="set">App style <select id="s-ui">${[['dark', 'Dark'], ['light', 'Light'], ['minimal', 'Minimal (clean, paper-like)']].map(([v, t]) => `<option value="${v}" ${s.ui === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label class="set">App style <select id="s-ui">${Object.entries(UI_STYLES).map(([v, [t]]) => [v, t]).map(([v, t]) => `<option value="${v}" ${s.ui === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <label class="set"><input type="checkbox" id="s-emoji" ${s.emoji !== false ? 'checked' : ''}> Emoji icons in menus and buttons</label>
     <h3>During games</h3>
     <label class="set"><input type="checkbox" id="s-badges" ${s.badges ? 'checked' : ''}> Move badges on the board <span class="small muted">(!! genius · ! smart · ★ best · ✓ good · book · ?! · ? · ??)</span></label>
@@ -1571,11 +1571,24 @@ function stripTree(root) {
   for (let n = w.nextNode(); n; n = w.nextNode()) stripText(n);
 }
 let emojiObs = null;
+// app styles: [name, tone, shape, background]
+const UI_STYLES = {
+  dark: ['Original (rounded)', 'dark', '', '#161b19'],
+  graphite: ['Graphite (flat dark)', 'dark', 'flat', '#1b1d1f'],
+  slate: ['Slate (blue-grey)', 'dark', 'flat', '#1d2126'],
+  'minimal-dark': ['Minimal dark', 'dark', 'paper', '#131313'],
+  light: ['Light', 'light', 'flat', '#f3f4f1'],
+  minimal: ['Minimal (paper)', 'light', 'paper', '#f6f5f1'],
+  club: ['Club (warm, book-like)', 'light', 'flat', '#ece5d6'],
+};
 function applyUi() {
   const s = S.get().settings;
-  document.documentElement.dataset.ui = s.ui || 'dark';
+  const ui = UI_STYLES[s.ui] ? s.ui : 'dark', [, tone, shape, bg] = UI_STYLES[ui];
+  const de = document.documentElement;
+  de.dataset.ui = ui; de.dataset.tone = tone;
+  if (shape) de.dataset.shape = shape; else delete de.dataset.shape;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = s.ui === 'dark' || !s.ui ? '#161b19' : '#f6f5f1';
+  if (meta) meta.content = bg;
   if (s.emoji === false) {
     if (!emojiObs) {
       emojiObs = new MutationObserver((list) => { for (const m of list) { if (m.type === 'characterData') stripText(m.target); else m.addedNodes.forEach(stripTree); } });
