@@ -2,7 +2,7 @@
 // App files (html/js/css): network first, so a new version shows up on the next open;
 //   the saved copy is used when offline or when the network is too slow (3 s).
 // Puzzles, pieces, icons: saved copy first (they rarely change), refreshed in the background.
-const VERSION = 'cpt-v24';
+const VERSION = 'cpt-v25';
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const PIECES = ['w', 'b'].flatMap((c) => ['K', 'Q', 'R', 'B', 'N', 'P'].map((p) => `pieces/${c}${p}.svg`));
 const STYLE_FILES = [...['w', 'b'].flatMap((c) => ['K', 'Q', 'R', 'B', 'N', 'P'].map((p) => `pieces/castle/${c}${p}.webp`)), 'pieces/castle/tile-l.webp', 'pieces/castle/tile-d.webp',
@@ -11,7 +11,7 @@ const OPENINGS = ['italian', 'ruy', 'scotch', 'vienna', 'e5', 'petrov', 'najdorf
 const FILES = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
   'js/app.js', 'js/sound.js', 'js/board.js', 'js/explain.js', 'js/store.js', 'js/themes.js', 'vendor/chess.js',
-  'icons/icon-192.png', 'icons/icon-512.png', 'js/engine.js', 'js/coach.js', 'js/sparring.js', 'js/openings.js', 'js/traps.js', 'js/duo.js', 'js/report.js', 'data/openings.json',
+  'icons/icon-192.png', 'icons/icon-512.png', 'js/engine.js', 'js/coach.js', 'js/sparring.js', 'js/openings.js', 'js/traps.js', 'js/duo.js', 'js/report.js', 'js/focus.js', 'data/openings.json',
   'data/op/index.json', ...OPENINGS.map((o) => `data/op/${o}.json`), ...OPENINGS.map((o) => `data/op/puz/${o}.json`),
   'vendor/stockfish/stockfish-19-lite-single.js', 'vendor/stockfish/stockfish-19-lite-single.wasm',
   'data/index.json', ...BANDS.map((b) => `data/b${b}.json`), ...PIECES, ...STYLE_FILES,

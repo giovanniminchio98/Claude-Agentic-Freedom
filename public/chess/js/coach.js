@@ -189,6 +189,7 @@ export class CoachGame {
     this.board.setOrientation(this.me);
     this.note = null; // {cls, html} feedback shown in the panel
     this.viewPly = null;
+    this.peekPly = null; // a move looked at during the game (◀ ▶)
     startEngine();
     this.show();
     if (this.g.result) return this.finish(this.g.result, this.g.reason, true);
@@ -210,11 +211,11 @@ export class CoachGame {
   }
   pruneEv() { for (const k of Object.keys(this.g.ev)) if (+k > this.g.moves.length) delete this.g.ev[k]; }
   showBadges() {
-    if (!this.board || this.viewPly != null) return;
+    if (!this.board || this.viewPly != null || this.peekPly != null) return;
     if (!S.get().settings.badges) { this.board.setBadges([]); return; }
     this.board.setBadges(lastBadges(new Chess().fen(), this.g.moves, this.g.ev));
   }
-  updateBar(ply = this.viewPly != null ? this.viewPly + 1 : this.g.moves.length) {
+  updateBar(ply = this.viewPly != null ? this.viewPly + 1 : this.peekPly != null ? this.peekPly + 1 : this.g.moves.length) {
     const bar = $('.cg-ev', this.el);
     if (!bar || !S.get().settings.evalBar) return;
     const e = this.g.ev[ply] || (this.viewPly == null ? this.g.ev[ply - 1] : null);
@@ -265,6 +266,7 @@ export class CoachGame {
   }
 
   async userMove(from, to, promo) {
+    if (this.peekPly != null) return this.show(); // looking at an earlier move: back to the game first
     if (this.state !== 'user') return;
     const c = this.chess;
     const fen0 = c.fen();
@@ -634,8 +636,10 @@ export class CoachGame {
 
   onClick(e) {
     if (e.target === this.popEl) return this.popEl.classList.add('hidden');
+    if (this.peekPly != null && e.target.closest('.cb')) return this.show(); // tap the board: back to the game
     const mvEl = e.target.closest('[data-ply]');
     if (mvEl && this.state === 'over') { this.popEl.classList.add('hidden'); return this.showPly(+mvEl.dataset.ply); }
+    if (mvEl) return this.peek(+mvEl.dataset.ply);
     const a = e.target.closest('[data-a]');
     if (!a) return;
     const act = a.dataset.a;
@@ -668,17 +672,41 @@ export class CoachGame {
     (navigator.clipboard ? navigator.clipboard.writeText(pgn) : Promise.reject()).then(() => { btn.textContent = '✓ Copied'; }, () => prompt('Copy the PGN:', pgn));
   }
 
+  // ---- during the game: step back through the moves already played (◀ ▶ or the move list); the game goes on underneath
+  peek(i) {
+    const n = this.g.moves.length;
+    if (i == null || i >= n - 1 || this.state === 'over') { if (this.peekPly != null) this.show(); return; }
+    if (this.peekPly == null) this.peekArrows = this.board.arrows || [];
+    this.peekPly = Math.max(-1, i);
+    const c = new Chess(); let mv = null;
+    for (let k = 0; k <= this.peekPly; k++) mv = c.move(mvArgs(this.g.moves[k]));
+    this.board.setPosition(c.board(), { lastMove: mv ? [mv.from, mv.to] : null, check: kingInCheck(c) });
+    this.board.setArrows([]); this.board.setMovable(null);
+    this.board.setBadges(S.get().settings.badges && mv ? lastBadges(new Chess().fen(), this.g.moves, this.g.ev, this.peekPly) : []);
+    this.el.dataset.peek = `${this.peekPly + 1}/${n}`;
+    this.updateBar(this.peekPly + 1);
+    this.renderMoves();
+  }
+
   key(e) {
-    if (this.state !== 'over') return;
+    if (this.state !== 'over') {
+      const n = this.g.moves.length, cur = this.peekPly != null ? this.peekPly : n - 1;
+      if (e.key === 'ArrowLeft' && cur >= 0) this.peek(cur - 1);
+      if (e.key === 'ArrowRight' && this.peekPly != null) this.peek(cur + 1);
+      if (e.key === 'End' && this.peekPly != null) this.show();
+      return;
+    }
     const n = this.g.moves.length;
     const cur = this.viewPly == null ? n : this.viewPly;
     if (e.key === 'ArrowLeft' && cur > 0) this.showPly(cur - 1);
     if (e.key === 'ArrowRight' && cur < n - 1) this.showPly(cur + 1);
+    if (e.key === 'End' && n) this.showPly(n - 1);
     if (e.key === 'Escape') this.popEl.classList.add('hidden');
   }
 
   // ---- rendering
   show(lastMove) {
+    if (this.peekPly != null) { this.peekPly = null; delete this.el.dataset.peek; this.board.setArrows(this.peekArrows || []); }
     const c = this.chess;
     const last = c.history({ verbose: true }).slice(-1)[0];
     const lm = lastMove || (last ? { from: last.from, to: last.to } : null);
@@ -741,9 +769,9 @@ export class CoachGame {
       const k = q && q[i];
       if (k && (mine || k.cls !== 'good')) tag = badgeHTML(k.cls, true);
       if (q && mine && mk && mk.retried) tag = `<i class="ok" title="corrected after the coach stopped you">↺</i>` + tag;
-      return `<div class="mv ${mine ? 'me' : 'opp'} ${this.viewPly === i ? 'cur' : ''}" data-ply="${i}">${esc(`${num}${w ? '.' : '…'} ${mv.san}`)}${tag}</div>`;
+      return `<div class="mv ${mine ? 'me' : 'opp'} ${(this.viewPly ?? this.peekPly) === i ? 'cur' : ''}" data-ply="${i}">${esc(`${num}${w ? '.' : '…'} ${mv.san}`)}${tag}</div>`;
     }).join('');
-    if (this.viewPly == null) el.scrollTop = el.scrollHeight;
+    if (this.viewPly == null && this.peekPly == null) el.scrollTop = el.scrollHeight;
   }
 
   renderPanel() {

@@ -329,6 +329,7 @@ export class SparGame extends CoachGame {
     this.showThreats();
   }
   async userMove(from, to, promo) {
+    if (this.peekPly != null) return this.show(); // looking at an earlier move: back to the game first
     if (!this.timed()) return super.userMove(from, to, promo);
     if (this.state !== 'user') return;
     let mv;

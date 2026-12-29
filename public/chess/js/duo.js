@@ -207,6 +207,7 @@ export class DuoGame {
     this.msg = { w: null, b: null };
     this.sug = null;
     this.viewPly = null;
+    this.peekPly = null; // a move looked at during the game (◀ ▶)
     this.state = this.g.result ? 'over' : 'play';
     const clk = this.g.clock;
     if (clk && clk.run) { clk.paused = clk.run; clk.run = null; this.save(); } // the app was closed: wait for ▶
@@ -325,6 +326,7 @@ export class DuoGame {
 
   // ---------------------------------------------------------------- moves
   onMove(from, to, promo) {
+    if (this.peekPly != null) return this.show(); // looking at an earlier move: back to the game first
     if (this.state !== 'play' || this.paused()) return;
     const c = this.chess.turn();
     let mv;
@@ -633,19 +635,42 @@ export class DuoGame {
     this.renderPanel();
   }
 
+  // during the game: step back through the moves already played (◀ ▶ or the move list); the clock keeps running
+  peek(i) {
+    const n = this.g.moves.length;
+    if (i == null || i >= n - 1 || this.state === 'over') { if (this.peekPly != null) this.show(); return; }
+    this.peekPly = Math.max(-1, i);
+    const c = new Chess(this.g.fen0); let mv = null;
+    for (let k = 0; k <= this.peekPly; k++) mv = c.move(mvArgs(this.g.moves[k]));
+    this.board.setPosition(c.board(), { lastMove: mv ? [mv.from, mv.to] : null, check: kingInCheck(c) });
+    this.board.setArrows([]); this.board.setMarks({}); this.board.setMovable(null);
+    this.board.setBadges(S.get().settings.badges && this.live_() && mv ? lastBadges(this.g.fen0, this.g.moves, this.g.ev, this.peekPly) : []);
+    this.el.dataset.peek = `${this.peekPly + 1}/${n}`;
+    this.renderMoves();
+  }
+
   key(e) {
-    if (this.state !== 'over') return;
+    if (this.state !== 'over') {
+      const n = this.g.moves.length, cur = this.peekPly != null ? this.peekPly : n - 1;
+      if (e.key === 'ArrowLeft' && cur >= 0) this.peek(cur - 1);
+      if (e.key === 'ArrowRight' && this.peekPly != null) this.peek(cur + 1);
+      if (e.key === 'End' && this.peekPly != null) this.show();
+      return;
+    }
     const n = this.g.moves.length;
     const cur = this.viewPly == null ? n : this.viewPly;
     if (e.key === 'ArrowLeft' && cur > 0) this.showPly(cur - 1);
     if (e.key === 'ArrowRight' && cur < n - 1) this.showPly(cur + 1);
+    if (e.key === 'End' && n) this.showPly(n - 1);
     if (e.key === 'Escape') this.popEl.classList.add('hidden');
   }
 
   onClick(e) {
     if (e.target === this.popEl) return this.popEl.classList.add('hidden');
+    if (this.peekPly != null && e.target.closest('.cb')) return this.show(); // tap the board: back to the game
     const pl = e.target.closest('[data-ply]');
     if (pl && this.state === 'over') { this.popEl.classList.add('hidden'); return this.showPly(+pl.dataset.ply); }
+    if (pl && pl.classList.contains('mv2')) return this.peek(+pl.dataset.ply);
     const a = e.target.closest('[data-a]');
     if (!a) return;
     const act = a.dataset.a, c = a.dataset.c;
@@ -675,6 +700,7 @@ export class DuoGame {
 
   // ---------------------------------------------------------------- rendering
   show(anim) {
+    if (this.peekPly != null) { this.peekPly = null; delete this.el.dataset.peek; }
     const c = this.chess;
     const lu = this.g.moves[this.g.moves.length - 1];
     this.board.setPosition(c.board(), { lastMove: lu ? [lu.slice(0, 2), lu.slice(2, 4)] : null, check: kingInCheck(c), animate: anim });
@@ -808,12 +834,12 @@ export class DuoGame {
       const mv = c.move(mvArgs(u));
       const k = cls[i];
       const tag = k && k.cls !== 'good' ? badgeHTML(k.cls, true) : '';
-      h += `${w ? `<span class="mn">${num}.</span>` : i === 0 ? `<span class="mn">${num}…</span>` : ''}<span class="mv2 ${this.viewPly === i ? 'cur' : ''}" data-ply="${i}">${esc(mv.san)}${tag}</span> `;
+      h += `${w ? `<span class="mn">${num}.</span>` : i === 0 ? `<span class="mn">${num}…</span>` : ''}<span class="mv2 ${(this.viewPly ?? this.peekPly) === i ? 'cur' : ''}" data-ply="${i}">${esc(mv.san)}${tag}</span> `;
     });
     return h || '<span class="muted">No moves yet — White starts.</span>';
   }
 
-  renderMoves() { const el = $('.duo-moves', this.el); if (el) { el.innerHTML = this.movesHTML(); el.scrollTop = el.scrollHeight; } }
+  renderMoves() { const el = $('.duo-moves', this.el); if (el) { el.innerHTML = this.movesHTML(); if (this.peekPly == null) el.scrollTop = el.scrollHeight; } }
 
   chart(clickable) {
     const n = this.g.moves.length;

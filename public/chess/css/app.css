@@ -605,3 +605,41 @@ b.due { color: var(--half); }
 .sclk.run { background: #e8e8e8; color: #111; } .sclk.low.run { background: #c23030; color: #fff; }
 .play.timed .side { gap: 6px; }
 @media (max-width: 600px) { .sclk { font-size: 1rem; padding: 4px 4px; } }
+
+/* ---------- board tools (◀ ▶ earlier moves during a game, ⛶ focus) and focus mode */
+#board-tools { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex: 0 0 auto; }
+#board-tools[hidden], #board-tools [hidden] { display: none !important; }
+.bt-nav { display: inline-flex; align-items: center; gap: 4px; }
+#board-tools .bt { font: inherit; font-size: .95rem; line-height: 1; min-width: 34px; height: 32px; padding: 0 8px; border-radius: var(--rad, 8px);
+  border: 1px solid var(--line); background: var(--card2); color: var(--text); cursor: pointer; }
+#board-tools .bt:hover { filter: brightness(1.1); }
+#board-tools .bt-live { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+.bt-pos { font-size: .78rem; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 0; }
+#board-tools.peeking .bt-pos { color: var(--text); font-weight: 700; }
+#board-tools.floating { position: fixed; z-index: 50; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: calc(var(--rad, 10px) + 4px); box-shadow: 0 4px 16px #0005; }
+.goal-bar { flex-wrap: nowrap; } .goal-bar .goal-text { min-width: 0; }
+.play[data-peek] .board-wrap, [data-peek] .board-wrap { outline: 3px solid var(--half); outline-offset: 2px; }
+:root[data-focus] [data-peek] .board-wrap { outline: 0; } :root[data-focus] [data-peek] .board-wrap .cb { box-shadow: 0 0 0 3px var(--half); }
+
+#focus-bar { display: none; position: fixed; z-index: 95; left: 0; right: 0; top: 0; align-items: center; gap: 8px; font-weight: 700; line-height: 1.25;
+  padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left)); background: var(--bg); border-bottom: 1px solid var(--line); }
+:root[data-focus] #focus-bar { display: flex; }
+:root[data-focus] body { overflow: hidden; }
+:root[data-focus] body::after { content: ""; position: fixed; inset: 0; z-index: 85; background: inherit; background-color: var(--bg); }
+#focus-bar .fb-dot { flex: 0 0 auto; } #focus-bar [hidden] { display: none; }
+.fb-title { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: .95rem; }
+.fb-status { flex: 0 1 auto; max-width: 38%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8rem; font-weight: 600; padding: 4px 8px; border-radius: var(--rad, 8px); background: var(--card2); }
+.fb-status.good { background: #2c6b35; color: #fff; } .fb-status.bad { background: #7a2e2e; color: #fff; } .fb-status.hint { background: #6b5520; color: #fff; }
+.fb-clocks { display: inline-flex; gap: 4px; flex: 0 0 auto; } .fb-clocks:empty { display: none; }
+.fb-clocks span { font-variant-numeric: tabular-nums; font-size: .85rem; padding: 3px 6px; border-radius: var(--rad, 6px); background: var(--card2); color: var(--muted); }
+.fb-clocks span.run { background: var(--text); color: var(--bg); } .fb-clocks span.run.low { background: #c23030; color: #fff; }
+#focus-bar .fb-x { flex: 0 0 auto; padding: 6px 12px; }
+#focus-bar #board-tools { margin-left: 0; }
+:root[data-focus] .board-wrap { position: fixed !important; z-index: 90; left: var(--fx); top: var(--fy); width: var(--fw) !important; height: var(--fh); min-width: 0 !important; max-width: none; margin: 0; flex: none; }
+:root[data-focus] .board-wrap > .board { width: 100%; height: 100%; }
+:root[data-focus][data-focus-shape="fill"] .board-wrap .cb { height: 100%; aspect-ratio: auto; }
+:root[data-focus][data-focus-shape="fill"] .cb .pc { background-size: contain !important; background-repeat: no-repeat; background-position: 50% 50% !important; }
+:root[data-focus][data-focus-shape="fill"] .cb .co { font-size: 12px; }
+@media (max-width: 600px) { /* phones: the title on its own line, the rest below */
+  #focus-bar { flex-wrap: wrap; gap: 6px; row-gap: 6px; } .fb-title { flex-basis: calc(100% - 30px); }
+  .fb-status { max-width: 45%; } #focus-bar #board-tools { margin-left: auto; } #board-tools .bt { min-width: 32px; height: 32px; padding: 0 6px; } }

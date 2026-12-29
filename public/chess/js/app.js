@@ -10,6 +10,7 @@ import { viewSparSetup, SparGame, playTabs, WEAK } from './sparring.js';
 import { viewDuoSetup, DuoGame } from './duo.js';
 import { viewOpenings, viewOpening, OpeningTrainer, statsHTML as opStatsHTML, loadIndex as loadOpIndex, loadPuz, puzStat, dueOf } from './openings.js';
 import { TrapTrainer, TRAPS, trapsFor, trapStat } from './traps.js';
+import { initFocus, refreshFocus } from './focus.js';
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -757,7 +758,7 @@ function updateResume(r) {
 async function route() {
   cleanup();
   closeModal();
-  const fresh = app.cloneNode(false);
+  const fresh = app.cloneNode(false); delete fresh.dataset.peek;
   app.replaceWith(fresh);
   app = fresh;
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
@@ -1486,6 +1487,8 @@ function renderSettings(root) {
     <label class="set"><input type="checkbox" id="s-emoji" ${s.emoji !== false ? 'checked' : ''}> Emoji icons in menus and buttons</label>
     <h3>During games</h3>
     <label class="set"><input type="checkbox" id="s-badges" ${s.badges ? 'checked' : ''}> Move badges on the board <span class="small muted">(!! genius · ! smart · ★ best · ✓ good · book · ?! · ? · ??)</span></label>
+    <label class="set">Focus mode <select id="s-focus"><option value="button" ${s.focus !== 'auto' ? 'selected' : ''}>With the ⛶ button next to the board</option><option value="auto" ${s.focus === 'auto' ? 'selected' : ''}>Always: every board opens in focus</option></select> <span class="small muted">(just a title and the biggest board the screen allows)</span></label>
+    <label class="set">Focus board <select id="s-fshape"><option value="square" ${s.focusShape !== 'fill' ? 'selected' : ''}>Square, as big as fits</option><option value="fill" ${s.focusShape === 'fill' ? 'selected' : ''}>Fill the whole screen (squares stretch)</option></select></label>
     <label class="set"><input type="checkbox" id="s-evalbar" ${s.evalBar ? 'checked' : ''}> Eval bar <span class="small muted">(Coach and Sparring; Two players has its own live score switch)</span></label>
     <h3>General</h3>
     <label class="set"><input type="checkbox" id="s-sound" ${s.sound ? 'checked' : ''}> Sounds <button class="btn small-btn" id="s-test" type="button">▶ test</button></label>
@@ -1510,12 +1513,14 @@ function renderSettings(root) {
     const ui = q('#s-ui').value;
     if (ui !== s.ui) { s.emoji = ui === 'dark'; q('#s-emoji').checked = s.emoji; } // light & minimal look cleaner without emoji (switch them back on if you like)
     s.ui = ui; s.emoji = q('#s-emoji').checked; s.badges = q('#s-badges').checked; s.evalBar = q('#s-evalbar').checked;
+    const fc = q('#s-focus').value !== s.focus; s.focus = q('#s-focus').value; s.focusShape = q('#s-fshape').value;
     applyUi();
     const r = +q('#s-rating').value;
     if (r >= 400 && r <= 3000 && r !== st.rating) { st.rating = r; st.rd = Math.min(st.rd, 150); }
     document.documentElement.dataset.board = s.boardTheme;
     S.save();
     if (current && current.applySettings) current.applySettings();
+    refreshFocus(fc);
   };
   root.querySelectorAll('input,select').forEach((i) => i.addEventListener('change', upd));
   const showAudio = () => { const el = q('#s-audio'); if (el) el.textContent = 'Sound status: ' + audioStatus(); };
@@ -1623,4 +1628,5 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     document.body.appendChild(b);
   });
 }
+initFocus();
 route();
