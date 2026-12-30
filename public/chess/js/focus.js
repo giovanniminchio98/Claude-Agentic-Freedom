@@ -20,6 +20,7 @@ const press = (key) => { if (typeof document.onkeydown === 'function') document.
 const acts = document.createElement('div');
 acts.id = 'focus-acts';
 let actSig = '', actSrc = [];
+const ACT_H = 42;
 const probe = document.createElement('div'); // reads the safe-area insets (notch, home bar)
 probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;top:0;left:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
 
@@ -112,7 +113,7 @@ function update() {
   const colW = side ? Math.min(190, Math.max(130, Math.round(vw * 0.2))) : 0;
   let W = vw - 2 * pad - sl - sr - (side ? colW + pad : 0), H = vh - top - pad - sb;
   let ah = 0;
-  if (hasActs && !side) { acts.style.width = Math.min(W, H) + 'px'; ah = Math.max(44, acts.offsetHeight) + pad; H -= ah; }
+  if (hasActs && !side) { ah = ACT_H + pad; H -= ah; } // one row of fixed height: the board never changes size when buttons come and go
   let fw, fh, fx, fy;
   if (shape === 'fill') { fw = W; fh = H; fx = pad + sl; fy = top; }
   else { fw = fh = Math.floor(Math.min(W, H)); fx = Math.round(pad + sl + (W - fw) / 2); fy = Math.round(top + (H - fh) / 2); }
