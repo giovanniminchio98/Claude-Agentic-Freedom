@@ -1637,6 +1637,13 @@ initFocus();
 // match.html: straight into a game every time it is opened (or comes back after half an hour away with the last game over)
 if (MATCH) {
   startMatch();
+  // the move icons (genius, smart, best, mistake...) on the board: switch them on or off from the page itself
+  const mb = document.createElement('button');
+  mb.type = 'button'; mb.className = 'btn m-badges';
+  const paint = () => { const on = !!S.get().settings.badges; mb.innerHTML = `<b>!!</b> Move icons: ${on ? 'on' : 'off'}`; mb.classList.toggle('on', on); };
+  mb.onclick = () => { const s = S.get().settings; s.badges = !s.badges; S.save(); paint(); if (current && current.applySettings) current.applySettings(); };
+  paint();
+  document.querySelector('.top').append(mb);
   let awayAt = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) awayAt = Date.now();

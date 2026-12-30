@@ -648,3 +648,6 @@ b.due { color: var(--half); }
 :root[data-mode="match"] .nav, :root[data-mode="match"] #resume { display: none; }
 :root[data-mode="match"] .top .brand { pointer-events: none; }
 :root[data-mode="match"] .coach-game a[href^="#/"] { display: none; }
+:root[data-mode="match"] .top { justify-content: space-between; }
+.m-badges { padding: 6px 12px; font-size: .9rem; margin-left: auto; } .m-badges b { color: var(--muted); }
+.m-badges.on { border-color: var(--accent); } .m-badges.on b { color: #26c2a3; }
