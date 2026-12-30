@@ -2,14 +2,14 @@
 // App files (html/js/css): network first, so a new version shows up on the next open;
 //   the saved copy is used when offline or when the network is too slow (3 s).
 // Puzzles, pieces, icons: saved copy first (they rarely change), refreshed in the background.
-const VERSION = 'cpt-v29';
+const VERSION = 'cpt-v30';
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const PIECES = ['w', 'b'].flatMap((c) => ['K', 'Q', 'R', 'B', 'N', 'P'].map((p) => `pieces/${c}${p}.svg`));
 const STYLE_FILES = [...['w', 'b'].flatMap((c) => ['K', 'Q', 'R', 'B', 'N', 'P'].map((p) => `pieces/castle/${c}${p}.webp`)), 'pieces/castle/tile-l.webp', 'pieces/castle/tile-d.webp',
   'fonts/unifraktur.woff2', 'fonts/garamond-400.woff2', 'fonts/garamond-600.woff2', 'fonts/garamond-400i.woff2', 'fonts/monoton.woff2', 'fonts/orbitron-700.woff2'];
 const OPENINGS = ['italian', 'ruy', 'scotch', 'vienna', 'e5', 'petrov', 'najdorf', 'dragon', 'sveshnikov', 'alapin', 'rossolimo', 'french', 'caro', 'scandi', 'pirc', 'qg', 'qgd', 'slav', 'qga', 'london', 'catalan', 'kid', 'nimzo', 'qid', 'grunfeld', 'dutch', 'english', 'reti'];
 const FILES = [
-  './', 'index.html', 'css/app.css', 'manifest.webmanifest',
+  './', 'index.html', 'match.html', 'css/app.css', 'manifest.webmanifest', 'match.webmanifest', 'icons/match-192.png', 'icons/match-512.png',
   'js/app.js', 'js/sound.js', 'js/board.js', 'js/explain.js', 'js/store.js', 'js/themes.js', 'vendor/chess.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'js/engine.js', 'js/coach.js', 'js/sparring.js', 'js/openings.js', 'js/traps.js', 'js/duo.js', 'js/report.js', 'js/focus.js', 'js/fx.js', 'data/openings.json',
   'data/op/index.json', ...OPENINGS.map((o) => `data/op/${o}.json`), ...OPENINGS.map((o) => `data/op/puz/${o}.json`),

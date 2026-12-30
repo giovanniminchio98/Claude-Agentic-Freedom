@@ -12,7 +12,10 @@ import { startEngine, engineAvailable, scoreFor, analyse } from './engine.js';
 import { CoachGame, loadGame, saveGame, winPct, RANK, CLS, esc, shortDate, sanLabel, mvArgs, clean, kingInCheck, uciOf } from './coach.js';
 import { greatMoves, badgeHTML, kindLabel, GREAT_WHY } from './report.js';
 
-const KEY = 'chesspuzzles.spar';
+let KEY = 'chesspuzzles.spar';
+// match.html: a page with sparring only, where a game can never be resigned (its own saved game, the same level)
+let MATCH = false;
+export function setMatchMode() { MATCH = true; KEY = 'chesspuzzles.match'; }
 const $ = (sel, el = document) => el.querySelector(sel);
 const V = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const GLYPH = { w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' }, b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' } };
@@ -168,7 +171,7 @@ function lineChart(pts, color, H = 120) {
     <text x="4" y="13" class="ct">${max}</text><text x="4" y="${H - 2}" class="ct">${min}</text></svg>`;
 }
 
-function newGame(must = false) {
+function newGame() {
   const sp = S.spar(), st = S.get();
   const tc = (st.settings.spar && TCS[st.settings.spar.tc] && st.settings.spar.tc) || '';
   const elo = levelOf(speedOf(tc));
@@ -177,19 +180,13 @@ function newGame(must = false) {
   const last = sp.games[sp.games.length - 1];
   const color = pref === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : pref === 'alt' ? (last && last.color === 'w' ? 'b' : 'w') : pref;
   const clock = tc ? { w: TCS[tc][0] * 1000, b: TCS[tc][0] * 1000, inc: TCS[tc][1] * 1000, at: null } : null;
-  saveGame({ id: Date.now(), mode: 'spar', tc, clock, color, elo, strict: 'normal', moves: [], marks: {}, opps: {}, tips: {}, qn: 0, qok: 0, puzzles: 0, takebacks: 0, hints: 0, result: null, t0: Date.now(), ...(must ? { must: true } : {}) }, KEY);
+  saveGame({ id: Date.now(), mode: 'spar', tc, clock, color, elo, strict: 'normal', moves: [], marks: {}, opps: {}, tips: {}, qn: 0, qok: 0, puzzles: 0, takebacks: 0, hints: 0, result: null, t0: Date.now() }, KEY);
 }
 
-// ---------------------------------------------------------------- the opening match
-// Every time the app is opened, one full sparring game comes first: it starts straight away, at your
-// usual (adaptive) level, there is no resign button, and the rest of the app stays locked until it ends.
-export function gateActive() { const g = loadGame(KEY); return !!(g && g.must && !g.result); }
-export function startGate() {
-  if (gateActive()) return; // an unfinished opening match: carry on with it
-  const g = loadGame(KEY);
-  if (g && !g.result && g.moves.length) { g.must = true; saveGame(g, KEY); } // a game you left half-way becomes the match
-  else newGame(true);
-}
+// ---------------------------------------------------------------- match.html
+// Opening it goes straight into a game (the unfinished one, or a new one at your adaptive level).
+export function matchPending() { const g = loadGame(KEY); return !!(g && !g.result); }
+export function startMatch() { if (!matchPending()) newGame(); }
 
 // ---------------------------------------------------------------- setup page (#/spar)
 export function viewSparSetup(app) {
@@ -224,6 +221,8 @@ export function viewSparSetup(app) {
       <li>⏱ <b>Bullet and blitz</b> too: pick a clock below. Fast games have a bot level of their own; during them there are no checks or quizzes (they would cost you time) — only the threat arrows, and the full analysis after the game.</li></ul></div>
     ${ongoing ? `<div class="card"><div class="row between wrap gap"><div><b>Game in progress</b> · you play ${saved.color === 'w' ? 'White' : 'Black'} vs bot ${Math.round(saved.elo)}${saved.tc ? ` · ⏱ ${saved.tc} (the clock keeps running)` : ''} · move ${Math.ceil(saved.moves.length / 2)}</div>
       <a class="btn primary" href="#/spar/play">▶ Continue game</a></div></div>` : ''}
+    <div class="card"><div class="row between wrap gap"><div><b>🔒 Sparring only, no resigning</b><div class="small muted">A separate page that opens straight into a game at your level, every time. On iPhone: open it, then Share → Add to Home Screen for its own icon.</div></div>
+      <a class="btn" href="match.html">Open</a></div></div>
     <div class="grid2">
       <div class="card"><div class="muted small">🥊 Your sparring bot · ${SPEED_NAME[speed]}</div><div class="big">${level}</div>
         <div class="small muted">${last ? `Last game: ${last.res === 'win' ? 'won' : last.res === 'loss' ? 'lost' : 'draw'} → ${last.next - last.level >= 0 ? '+' : ''}${last.next - last.level}` : speed === 'classic' ? 'Starts at your rating + 100' : `Starts ${speed === 'bullet' ? 200 : 100} below your no-clock level`}${score != null ? ` · your score in the last ${recent.length}: <b>${score}%</b>` : ''}</div>
@@ -322,7 +321,6 @@ export class SparGame extends CoachGame {
     k.at = Date.now();
   }
   finish(res, reason, restored = false) {
-    if (this.g.must) document.documentElement.removeAttribute('data-gate'); // the opening match is over: the app opens up
     if (this.timed() && this.g.clock.at && !restored) { const t = this.chess.turn(); this.g.clock[t] = Math.max(0, this.left(t)); this.g.clock.at = null; }
     super.finish(res, reason, restored);
     if (this.timed()) this.tick();
@@ -574,10 +572,10 @@ export class SparGame extends CoachGame {
   }
 
   buttonsHTML() {
-    if (this.state === 'over') return '<button class="btn primary" data-a="again">Next game</button><a class="btn" href="#/spar">🥊 Sparring</a>';
+    if (this.state === 'over') return '<button class="btn primary" data-a="again">Next game</button>' + (MATCH ? '' : '<a class="btn" href="#/spar">🥊 Sparring</a>');
     let b = '';
     if (this.state === 'user' && this.quiz && this.quiz.answered == null) b += this.quiz.opts.map((o) => `<button class="btn quiz-opt" data-a="quiz" data-v="${o.v}">${esc(o.label)}</button>`).join('');
-    return this.g.must ? b : b + '<button class="btn ghost" data-a="resign">🏳 Resign</button>';
+    return MATCH ? b : b + '<button class="btn ghost" data-a="resign">🏳 Resign</button>';
   }
 
   renderPanel() {
@@ -595,7 +593,7 @@ export class SparGame extends CoachGame {
       if (this.threats.length) h += `<div class="msg bad">${fb}⚠ ${this.threats.map((t) => threatText(t)).join('; and ')}. <span class="small">(red arrows)</span></div>`;
       else if (q) h += `<div class="msg ${q.ok ? 'good' : 'bad'}">${fb}Nothing is attacked for free right now — play your plan.</div>`;
     }
-    if (g.must) h += '<div class="msg info">🔒 <b>Opening match.</b> Every time you open the app, one full game comes first, at your level — no resigning. Play it to the end, then everything else opens.</div>';
+    if (MATCH && g.moves.length < 2) h += '<div class="msg info">🔒 <b>No resigning here.</b> Every game is played to the end. Your bot level is the same as in the app\'s Sparring.</div>';
     if (this.note) h += `<div class="msg ${this.note.cls}">${this.note.html}</div>`;
     else if (this.state === 'user' && !g.moves.length) h += '<div class="msg info">Your move. No takebacks, no hints — play like a real game. I warn you about threats and chances as you go.</div>';
     if (this.state === 'pc') h += '<div class="small muted">The bot is thinking…</div>';
