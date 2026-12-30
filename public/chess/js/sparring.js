@@ -324,8 +324,30 @@ export class SparGame extends CoachGame {
     if (this.timed() && this.g.clock.at && !restored) { const t = this.chess.turn(); this.g.clock[t] = Math.max(0, this.left(t)); this.g.clock.at = null; }
     super.finish(res, reason, restored);
     if (this.timed()) this.tick();
+    this.openCheck(0);
   }
   destroy() { clearInterval(this.ticker); super.destroy(); }
+
+  key(e) {
+    if (this.state === 'over' && this.chk != null) {
+      const n = this.myPlies().length, to = { ArrowLeft: this.chk - 1, ArrowRight: this.chk + 1, Home: 0, End: n - 1 }[e.key];
+      if (to != null) { if (e.preventDefault) e.preventDefault(); if (to >= 0 && to < n) this.openCheck(to); return; }
+    }
+    super.key(e);
+  }
+  onClick(e) {
+    const ck = e.target.closest('[data-ck]');
+    if (ck && this.state === 'over') {
+      const v = ck.dataset.ck, cur = this.chk != null ? this.chk : -1, n = this.myPlies().length;
+      if (v === 'report') { this.chk = null; this.viewPly = null; this.board.setArrows([]); this.show(); return; }
+      const to = v === 'first' || v === 'open' ? 0 : v === 'prev' ? cur - 1 : v === 'next' ? cur + 1 : v === 'last' ? n - 1 : +v;
+      if (to >= 0 && to < n) this.openCheck(to);
+      return;
+    }
+    const mvEl = e.target.closest('[data-ply]');
+    if (mvEl && this.state === 'over' && this.chk != null) { const q = this.myPlies().indexOf(+mvEl.dataset.ply); if (q >= 0) return this.openCheck(q); }
+    super.onClick(e);
+  }
 
   // timed: your move goes straight to the bot (the analysis waits for the end of the game)
   userTurnTimed() {
@@ -537,18 +559,8 @@ export class SparGame extends CoachGame {
     if (act === 'quiz') this.answerQuiz(a.dataset.v);
   }
 
-  showPop(res, reason, sum) {
-    const g = this.g;
-    const d = g.levelAfter - Math.round(g.elo);
-    this.popEl.innerHTML = `<div class="pop-card">
-      <div class="pop-icon ${res === 'win' ? '' : 'meh'}">${res === 'win' ? '✓' : res === 'loss' ? '✗' : '½'}</div>
-      <div class="pop-title">${res === 'win' ? 'You won!' : res === 'loss' ? 'You lost' : 'Draw'}</div>
-      <div class="pop-sub">by ${esc(reason)} · ${sum.acc != null ? `accuracy <b>${sum.acc}%</b>` : 'analysing the game…'}<br>bot ${Math.round(g.elo)} → <b class="${d >= 0 ? 'up' : 'down'}">${g.levelAfter}</b> (${d >= 0 ? '+' : ''}${d})
-        ${g.puzzles ? `<br>${g.puzzles} mistake${g.puzzles > 1 ? 's' : ''} saved as puzzles` : ''}</div>
-      <button class="btn primary block" data-a="review">Key moments</button>
-      <button class="btn block" data-a="again">Next game (bot ${g.levelAfter})</button></div>`;
-    this.popEl.classList.remove('hidden');
-  }
+  showPop() { this.popEl.classList.add('hidden'); } // the result is at the top of the move check, which opens at once
+
 
   goalText(who) {
     if (this.state === 'over') return `Game over · ${who.replace('vs computer', 'vs bot')}`;
@@ -581,7 +593,10 @@ export class SparGame extends CoachGame {
   renderPanel() {
     const panel = $('.panel', this.el);
     const g = this.g;
-    if (this.state === 'over') return (panel.innerHTML = this.reviewHTML());
+    if (this.state === 'over') {
+      if (this.chk != null && this.myPlies().length) { this.drawChk(); panel.innerHTML = this.chkHTML(); return; }
+      return (panel.innerHTML = this.reviewHTML());
+    }
     let h = '';
     const q = this.quiz;
     if (this.state === 'user' && this.oppAlert) h += `<div class="msg hint">⚡ <b>${this.oppAlert.mate ? `You have a forced mate in ${this.oppAlert.mate}!` : 'There\'s something strong here!'}</b> The computer just slipped. Look for checks, captures and threats — there is one move that wins.</div>`;
@@ -605,6 +620,83 @@ export class SparGame extends CoachGame {
       <li>Then improve your worst piece: develop, castle, take the centre, connect your rooks.</li></ol></details>
       <div class="small muted">🥊 Sparring vs bot ${Math.round(g.elo)}${g.tc ? ` · ⏱ ${g.tc} ${speedOf(g.tc)}` : ''} · doesn't change your ratings · <a href="#/spar">level & profile</a></div>`;
     panel.innerHTML = h;
+  }
+
+  resultLine() {
+    const g = this.g, sum = this.summary();
+    const d = g.levelAfter != null ? g.levelAfter - Math.round(g.elo) : 0;
+    const res = g.result === 'win' ? 'You won' : g.result === 'loss' ? 'You lost' : 'Draw';
+    return `<div class="msg ${g.result === 'win' ? 'good' : g.result === 'loss' ? 'bad' : 'info'}"><b>${res}</b> by ${esc(g.reason || '')}${g.tc ? ` · ⏱ ${g.tc}` : ''} · accuracy <b>${sum.acc != null ? `${sum.acc}%` : '…'}</b> · bot ${Math.round(g.elo)} → <b>${g.levelAfter != null ? g.levelAfter : '?'}</b> (${d >= 0 ? '+' : ''}${d})</div>`;
+  }
+
+  // ---- after the game: move check, one of your moves at a time: the arrow of your move (blue, or red when it
+  // was a mistake), the better move in green, its icon (genius, smart, best, good, book, mistake...) and a comment
+  myPlies() { const out = []; this.g.moves.forEach((u, i) => { if ((i % 2 === 0) === (this.me === 'w')) out.push(i); }); return out; }
+  verdictOf(i) {
+    const rc = this.rep ? this.rep.summary().cls : [], m = this.g.marks[i];
+    return (rc[i] && rc[i].cls) || (m && m.cls) || null;
+  }
+  betterOf(i) {
+    const m = this.g.marks[i], o = this.g.opps[i], e = this.g.ev[i], u = this.g.moves[i];
+    if (o && !o.found && o.best !== u) return o.best;
+    const b = (m && m.best) || (e && e.best);
+    return RANK[this.verdictOf(i)] >= 1 && b && b !== u ? b : null;
+  }
+  openCheck(k = 0) {
+    const P = this.myPlies();
+    if (!P.length) return;
+    this.chk = Math.max(0, Math.min(P.length - 1, k));
+    this.popEl.classList.add('hidden');
+    this.drawChk(); this.renderMoves(); this.renderPanel();
+    const cur = this.el.querySelector('.chk-mv.cur'), box = cur && cur.parentElement; // only the list of moves scrolls, never the page
+    if (box) box.scrollTop = Math.max(0, cur.offsetTop - box.offsetTop - box.clientHeight / 2);
+  }
+  drawChk() {
+    const P = this.myPlies(), i = P[this.chk], u = this.g.moves[i];
+    this.viewPly = i;
+    const c = new Chess(this.fenAt(i)), last = i > 0 ? this.g.moves[i - 1] : null;
+    this.board.setPosition(c.board(), { lastMove: last ? [last.slice(0, 2), last.slice(2, 4)] : null, check: kingInCheck(c) });
+    const k = this.verdictOf(i), alt = this.betterOf(i);
+    const arrows = [{ from: u.slice(0, 2), to: u.slice(2, 4), color: RANK[k] >= 1 ? 'r' : 'b' }];
+    if (alt) arrows.push({ from: alt.slice(0, 2), to: alt.slice(2, 4), color: 'g' });
+    this.board.setArrows(arrows);
+    this.board.setBadges(k ? [{ sq: u.slice(2, 4), html: badgeHTML(k) }] : []);
+    this.board.setMovable(null);
+    this.updateBar(i);
+  }
+  chkHTML() {
+    const g = this.g, P = this.myPlies(), i = P[this.chk], u = g.moves[i], fen = this.fenAt(i);
+    const k = this.verdictOf(i), m = g.marks[i], o = g.opps[i], alt = this.betterOf(i);
+    const done = !this.rep || this.rep.done;
+    let c = '';
+    if (k === 'genius' || k === 'smart') c = `${GREAT_WHY[k]} ${esc(clean(explainMove(fen, u, true).text))}`;
+    else if (m && RANK[m.cls] >= 1 && m.best && m.best !== u) c = `${this.explain(m)}<br><b>Better: ${esc(sanLabel(fen, m.best))}</b> (green arrow). ${this.betterWhy(m)}`;
+    else if (alt && !(o && !o.found)) c = `<b>Better: ${esc(sanLabel(fen, alt))}</b> (green arrow). ${esc(clean(explainMove(fen, alt, true).text))}`;
+    else c = esc(clean(explainMove(fen, u, true).text));
+    const best = (m && m.best) || (g.ev[i] && g.ev[i].best);
+    if (k === 'book') c = `A known opening move. ${c}`;
+    else if (!c && k === 'best') c = 'The engine\'s first choice here.';
+    else if (!c && k === 'good') c = best && best !== u ? `A solid move. The engine's first choice was ${esc(sanLabel(fen, best))}, but this keeps the position about the same.` : 'A solid move.';
+    // the evaluation after your move, from your side (+ = you are better)
+    const e = g.ev[i + 1], pov = this.me === 'w' ? 1 : -1;
+    if (e && !(e.m === 0) && !/Evaluation/.test(c)) c += `<div class="small muted">Evaluation after your move: <b>${e.m != null ? `${e.m * pov > 0 ? '' : '−'}mate in ${Math.abs(e.m)}` : `${e.s * pov >= 0 ? '+' : '−'}${Math.abs((e.s * pov) / 100).toFixed(1)}`}</b> ${e.m != null ? '' : '(+ = you are better)'}</div>`;
+    if (o && !o.found) c += `<br>⚡ <b>Missed chance:</b> ${esc(sanLabel(fen, o.best))} was winning (green arrow). ${esc(clean(explainMove(fen, o.best, true).text))}`;
+    else if (o && o.found) c += '<br>⚡ <b>You found the winning move here.</b>';
+    if (m && m.weak) c += `<br><i>${esc(WEAK[m.weak][1])}</i>`;
+    if (!k) c += done ? '' : ' <span class="small muted">(still analysing this move…)</span>';
+    const tone = !k ? 'info' : RANK[k] >= 2 ? 'bad' : RANK[k] === 1 ? 'hint' : 'good';
+    // all your moves, to jump to any of them
+    const cc = new Chess();
+    const chips = g.moves.map((mv, j) => { const f = cc.fen(); try { cc.move(mvArgs(mv)); } catch { return ''; }
+      const q = P.indexOf(j); if (q < 0) return '';
+      return `<button type="button" class="chk-mv ${q === this.chk ? 'cur' : ''}" data-ck="${q}">${esc(sanLabel(f, mv))} ${badgeHTML(this.verdictOf(j), true)}</button>`; }).join('');
+    return `<div class="chk-nav"><span class="chk-t">🔍 Move check</span><button type="button" class="btn" data-ck="first" title="First move (Home)">⏮</button><button type="button" class="btn" data-ck="prev" title="Previous (←)">◀</button>
+        <span class="chk-pos">${this.chk + 1} / ${P.length}</span><button type="button" class="btn" data-ck="next" title="Next (→)">▶</button><button type="button" class="btn" data-ck="last" title="Last move (End)">⏭</button></div>
+      <div class="msg ${tone} chk-msg"><div class="chk-head">${badgeHTML(k)} <b>${esc(sanLabel(fen, u))}</b>${k ? ` · ${kindLabel(k)}` : ''}${m && m.weak ? ` · ${esc(WEAK[m.weak][0])}` : ''}</div>${c}</div>
+      <div class="small muted">Blue arrow = your move${alt ? ', red when it was a mistake; green = the better move' : ''}.</div>
+      <div class="chk-mvs">${chips}</div>
+      <div class="row gap wrap"><button class="btn primary" data-a="again">Next game (bot ${g.levelAfter != null ? g.levelAfter : Math.round(g.elo)})</button><button type="button" class="btn" data-ck="report">📊 Full report</button></div>
+      ${this.resultLine()}`;
   }
 
   // after the game: advantage chart, key moments, what you learned
@@ -637,7 +729,7 @@ export class SparGame extends CoachGame {
     const d = g.levelAfter != null ? g.levelAfter - Math.round(g.elo) : 0;
     const res = g.result === 'win' ? 'You won' : g.result === 'loss' ? 'You lost' : 'Draw';
     const opps = Object.values(g.opps);
-    let h = `<div class="msg ${g.result === 'win' ? 'good' : g.result === 'loss' ? 'bad' : 'info'}"><b>${res}</b> by ${esc(g.reason || '')}${g.tc ? ` · ⏱ ${g.tc}` : ''} · accuracy <b>${sum.acc != null ? `${sum.acc}%` : '…'}</b> · bot ${Math.round(g.elo)} → <b>${g.levelAfter != null ? g.levelAfter : '?'}</b> (${d >= 0 ? '+' : ''}${d})</div>`;
+    let h = this.resultLine();
     if (g.opening) h += `<div class="small">📖 ${esc(g.opening)}</div>`;
     if (this.rep) h += this.rep.html();
     h += chart;
@@ -664,12 +756,13 @@ export class SparGame extends CoachGame {
     const tips = Object.values(g.tips || {}).filter((t) => t && t.txt);
     if (tips.length) h += `<h3>📖 Opening lessons from this game</h3><ul class="tight">${tips.map((t) => `<li><b>Move ${t.n}:</b> ${esc(t.txt)}</li>`).join('')}</ul>`;
     h += `<div class="row gap wrap"><button class="btn primary" data-a="again">Next game (bot ${g.levelAfter != null ? g.levelAfter : Math.round(g.elo)})</button><a class="btn" href="#/spar">🥊 Level & profile</a>
-      <button class="btn" data-a="pgn">📋 Copy PGN</button>${this.viewPly != null ? '<button class="btn ghost" data-a="live">Final position</button>' : ''}</div>`;
+      <button type="button" class="btn" data-ck="open">🔍 Move check</button><button class="btn" data-a="pgn">📋 Copy PGN</button>${this.viewPly != null ? '<button class="btn ghost" data-a="live">Final position</button>' : ''}</div>`;
     return h;
   }
 
   // review: missed chances show the winning move in green
   showPly(i) {
+    this.chk = null;
     super.showPly(i);
     const o = this.g.opps[i], m = this.g.marks[i];
     if (o && !o.found && m && RANK[m.cls] < 1) {

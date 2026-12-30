@@ -651,3 +651,14 @@ b.due { color: var(--half); }
 :root[data-mode="match"] .top { justify-content: space-between; }
 .m-badges { padding: 6px 12px; font-size: .9rem; margin-left: auto; } .m-badges b { color: var(--muted); }
 .m-badges.on { border-color: var(--accent); } .m-badges.on b { color: #26c2a3; }
+
+/* ---------- sparring: move check after the game */
+.chk-nav { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0 0 10px; flex-wrap: wrap; }
+.chk-t { flex: 1 0 100%; text-align: center; font-weight: 700; font-size: .95rem; color: var(--muted); }
+.chk-nav .btn { min-width: 46px; padding: 8px 10px; margin: 0; }
+.chk-pos { min-width: 5.5em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.chk-msg { min-height: 5.5em; } .chk-head { font-size: 1.05rem; margin-bottom: 4px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.chk-mvs { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0; max-height: 9.5em; overflow-y: auto; }
+.chk-mv { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); background: var(--card2); color: var(--text); border-radius: var(--rad, 6px);
+  padding: 3px 7px; font: inherit; font-size: .85rem; cursor: pointer; }
+.chk-mv.cur { outline: 2px solid var(--accent); outline-offset: -1px; font-weight: 700; }
