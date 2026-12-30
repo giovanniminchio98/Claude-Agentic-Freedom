@@ -445,7 +445,9 @@ export class SparGame extends CoachGame {
     const fen = this.chess.fen(), ply = this.g.moves.length;
     this.threats = threatsAgainst(fen, this.me);
     const roll = Math.random();
-    if (ply >= 4 && !this.chess.inCheck() && ((this.threats.length && roll < 0.5) || (!this.threats.length && roll < 0.12))) {
+    // with the warnings off the threat check comes as often with or without a threat, so it gives nothing away
+    const quizOn = this.warn() ? (this.threats.length && roll < 0.5) || (!this.threats.length && roll < 0.12) : roll < 0.2;
+    if (ply >= 4 && !this.chess.inCheck() && quizOn) {
       this.quiz = makeQuiz(fen, this.me, this.threats);
     }
     super.userTurn();
@@ -454,9 +456,12 @@ export class SparGame extends CoachGame {
     pre.promise.then((r) => { if (this.pre === pre && this.state === 'user' && !this.dead && r) this.checkChance(r, ply); });
   }
 
+  // threat warnings (Settings, off by default): you find the threats yourself; they are shown only after a threat check
+  warn() { return !!S.get().settings.sparWarn; }
+  threatsShown() { return this.threats.length && (this.warn() || (this.quiz && this.quiz.answered != null)); }
   showThreats() {
     this.threatShown = true;
-    this.board.setArrows(this.threats.map((t) => ({ from: t.from, to: t.to, color: 'r' })));
+    this.board.setArrows(this.threatsShown() ? this.threats.map((t) => ({ from: t.from, to: t.to, color: 'r' })) : []);
   }
 
   // ⚡ the computer slipped: there is one clearly winning move
@@ -576,7 +581,7 @@ export class SparGame extends CoachGame {
     if (this.state === 'user') {
       if (this.oppAlert) return this.oppAlert.mate ? `⚡ You have a mate in ${this.oppAlert.mate} — find it!` : '⚡ There\'s something strong here — find it!';
       if (this.quiz && this.quiz.answered == null) return '🛡 Threat check: what does it threaten? →';
-      if (this.threats.length) return `⚠ Threat: ${this.threats[0].kind === 'mate' ? 'mate ' : ''}${this.threats[0].label}${this.threats[0].kind === 'mate' ? '' : ` wins your ${NAME[this.threats[0].captured]}`}`;
+      if (this.threatsShown()) return `⚠ Threat: ${this.threats[0].kind === 'mate' ? 'mate ' : ''}${this.threats[0].label}${this.threats[0].kind === 'mate' ? '' : ` wins your ${NAME[this.threats[0].captured]}`}`;
     }
     return who.replace('vs computer', 'vs bot');
   }
@@ -585,7 +590,7 @@ export class SparGame extends CoachGame {
     if (this.state === 'user') {
       if (this.oppAlert) return ['hint', '⚡', 'Find it!'];
       if (this.quiz && this.quiz.answered == null) return ['', '🛡', 'Threat check'];
-      if (this.threats.length) return ['bad', '⚠', 'Threat'];
+      if (this.threatsShown()) return ['bad', '⚠', 'Threat'];
       return ['', '?', 'Your move'];
     }
     if (this.state === 'check') return ['', '…', 'Checking'];
@@ -614,12 +619,12 @@ export class SparGame extends CoachGame {
     } else if (this.state === 'user') {
       let fb = '';
       if (q) fb = q.ok ? '✓ <b>Right!</b> ' : '✗ <b>Not quite.</b> ';
-      if (this.threats.length) h += `<div class="msg bad">${fb}⚠ ${this.threats.map((t) => threatText(t)).join('; and ')}. <span class="small">(red arrows)</span></div>`;
+      if (this.threatsShown()) h += `<div class="msg bad">${fb}⚠ ${this.threats.map((t) => threatText(t)).join('; and ')}. <span class="small">(red arrows)</span></div>`;
       else if (q) h += `<div class="msg ${q.ok ? 'good' : 'bad'}">${fb}Nothing is attacked for free right now — play your plan.</div>`;
     }
     if (MATCH && g.moves.length < 2) h += '<div class="msg info">🔒 <b>No resigning here.</b> Every game is played to the end. Your bot level is the same as in the app\'s Sparring.</div>';
     if (this.note) h += `<div class="msg ${this.note.cls}">${this.note.html}</div>`;
-    else if (this.state === 'user' && !g.moves.length) h += '<div class="msg info">Your move. No takebacks, no hints — play like a real game. I warn you about threats and chances as you go.</div>';
+    else if (this.state === 'user' && !g.moves.length) h += `<div class="msg info">Your move. No takebacks, no hints — play like a real game. ${this.warn() ? 'I warn you about threats and chances as you go.' : 'Look for the threats yourself: now and then I ask what the bot threatens.'}</div>`;
     if (this.state === 'pc') h += '<div class="small muted">The bot is thinking…</div>';
     if (g.opening) h += `<div class="small">📖 <b>${esc(g.opening)}</b></div>`;
     h += `<details class="coach" ${g.moves.length < 12 ? 'open' : ''}><summary>Before every move (blunder check)</summary>

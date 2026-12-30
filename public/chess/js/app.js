@@ -1493,6 +1493,7 @@ function renderSettings(root) {
     <label class="set">Pieces <select id="s-pieces"><option value="pics" ${s.pieces !== 'letters' ? 'selected' : ''}>Pictures</option><option value="letters" ${s.pieces === 'letters' ? 'selected' : ''}>Letters only (K Q R B N P)</option></select></label>
     <label class="set"><input type="checkbox" id="s-emoji" ${s.emoji !== false ? 'checked' : ''}> Emoji icons in menus and buttons</label>
     <h3>During games</h3>
+    <label class="set"><input type="checkbox" id="s-sparwarn" ${s.sparWarn ? 'checked' : ''}> Sparring: warn me about threats <span class="small muted">(red arrows and a ⚠ message; off = you find them yourself)</span></label>
     <label class="set"><input type="checkbox" id="s-badges" ${s.badges ? 'checked' : ''}> Move badges on the board <span class="small muted">(!! genius · ! smart · ★ best · ✓ good · book · ?! · ? · ??)</span></label>
     <label class="set">Focus mode <select id="s-focus"><option value="button" ${s.focus !== 'auto' ? 'selected' : ''}>With the ⛶ button next to the board</option><option value="auto" ${s.focus === 'auto' ? 'selected' : ''}>Always: every board opens in focus</option></select> <span class="small muted">(just a title and the biggest board the screen allows)</span></label>
     <label class="set">Focus board <select id="s-fshape"><option value="square" ${s.focusShape !== 'fill' ? 'selected' : ''}>Square, as big as fits</option><option value="fill" ${s.focusShape === 'fill' ? 'selected' : ''}>Fill the whole screen (squares stretch)</option></select></label>
@@ -1519,7 +1520,7 @@ function renderSettings(root) {
     s.boardTheme = q('#s-theme').value; s.dailyGoal = Math.max(5, +q('#s-goal').value || 20); s.boardSide = q('#s-side').value;
     const ui = q('#s-ui').value;
     if (ui !== s.ui) { s.emoji = ui === 'dark'; q('#s-emoji').checked = s.emoji; } // light & minimal look cleaner without emoji (switch them back on if you like)
-    s.ui = ui; s.emoji = q('#s-emoji').checked; s.badges = q('#s-badges').checked; s.evalBar = q('#s-evalbar').checked;
+    s.ui = ui; s.emoji = q('#s-emoji').checked; s.badges = q('#s-badges').checked; s.sparWarn = q('#s-sparwarn').checked; s.evalBar = q('#s-evalbar').checked;
     s.pieces = q('#s-pieces').value;
     const fc = q('#s-focus').value !== s.focus; s.focus = q('#s-focus').value; s.focusShape = q('#s-fshape').value;
     applyUi();
