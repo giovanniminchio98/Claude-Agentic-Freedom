@@ -324,7 +324,6 @@ export class SparGame extends CoachGame {
     if (this.timed() && this.g.clock.at && !restored) { const t = this.chess.turn(); this.g.clock[t] = Math.max(0, this.left(t)); this.g.clock.at = null; }
     super.finish(res, reason, restored);
     if (this.timed()) this.tick();
-    this.openCheck(0);
   }
   destroy() { clearInterval(this.ticker); super.destroy(); }
 
@@ -559,8 +558,18 @@ export class SparGame extends CoachGame {
     if (act === 'quiz') this.answerQuiz(a.dataset.v);
   }
 
-  showPop() { this.popEl.classList.add('hidden'); } // the result is at the top of the move check, which opens at once
-
+  showPop(res, reason, sum) {
+    const g = this.g;
+    const d = g.levelAfter - Math.round(g.elo);
+    this.popEl.innerHTML = `<div class="pop-card">
+      <div class="pop-icon ${res === 'win' ? '' : 'meh'}">${res === 'win' ? '✓' : res === 'loss' ? '✗' : '½'}</div>
+      <div class="pop-title">${res === 'win' ? 'You won!' : res === 'loss' ? 'You lost' : 'Draw'}</div>
+      <div class="pop-sub">by ${esc(reason)} · ${sum.acc != null ? `accuracy <b>${sum.acc}%</b>` : 'analysing the game…'}<br>bot ${Math.round(g.elo)} → <b class="${d >= 0 ? 'up' : 'down'}">${g.levelAfter}</b> (${d >= 0 ? '+' : ''}${d})
+        ${g.puzzles ? `<br>${g.puzzles} mistake${g.puzzles > 1 ? 's' : ''} saved as puzzles` : ''}</div>
+      <button class="btn primary block" data-ck="open">🔍 Review my moves</button>
+      <button class="btn block" data-a="again">Next game (bot ${g.levelAfter})</button></div>`;
+    this.popEl.classList.remove('hidden');
+  }
 
   goalText(who) {
     if (this.state === 'over') return `Game over · ${who.replace('vs computer', 'vs bot')}`;
