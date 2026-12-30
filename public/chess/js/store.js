@@ -8,7 +8,7 @@ const DEFAULT = () => ({
   history: [],   // {t, id, band, theme, pr, s, ms, mode, r}
   attempts: {},  // id -> {s: last score, n: times, ok: times solved clean, t: last time}
   review: {},    // id -> {due, step, band, theme}
-  settings: { sound: true, autoNext: false, coords: true, anim: true, boardTheme: 'green', dailyGoal: 20, boardSide: 'left', engineElo: 0, ui: 'dark', emoji: true, badges: false, evalBar: false, focus: 'button', focusShape: 'square' },
+  settings: { sound: true, autoNext: false, coords: true, anim: true, boardTheme: 'green', dailyGoal: 20, boardSide: 'left', engineElo: 0, ui: 'graphite', emoji: false, pieces: 'pics', badges: false, evalBar: false, focus: 'button', focusShape: 'square' },
   tests: [],     // placement test results {t, rating, details}
   rushBest: {},  // mode -> score
   // games vs the coach: a separate rating (puzzle skill and game skill are different things)

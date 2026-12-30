@@ -82,6 +82,7 @@ export class Board {
 
   // pieces: chess.js board() array
   setPosition(boardArr, { lastMove = null, check = null, animate = null } = {}) {
+    const prev = this.pieces;
     const p = {};
     for (const row of boardArr) for (const c of row) if (c) p[c.square] = c.color + c.type.toUpperCase();
     this.pieces = p;
@@ -90,6 +91,7 @@ export class Board {
     this.check = check;
     this.selected = null;
     this.render(animate);
+    if (animate && Board.fx) try { Board.fx(this, prev, p, animate, check); } catch (e) { /* effects never break the board */ }
   }
 
   setMovable(color, dests) { this.movable = { color, dests: dests || new Map() }; this.selected = null; this.renderMarks(); }

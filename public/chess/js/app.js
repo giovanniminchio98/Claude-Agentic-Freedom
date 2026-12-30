@@ -11,6 +11,8 @@ import { viewDuoSetup, DuoGame } from './duo.js';
 import { viewOpenings, viewOpening, OpeningTrainer, statsHTML as opStatsHTML, loadIndex as loadOpIndex, loadPuz, puzStat, dueOf } from './openings.js';
 import { TrapTrainer, TRAPS, trapsFor, trapStat } from './traps.js';
 import { initFocus, refreshFocus } from './focus.js';
+import { boardFx, moveEvent } from './fx.js';
+Board.fx = (b, prev, now, mv, check) => boardFx(b, moveEvent(prev, now, mv, check));
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -1484,6 +1486,7 @@ function renderSettings(root) {
       : `<div class="row between"><h2>⚙ Settings</h2><a class="btn primary" href="${last || '#/'}">✕ Close</a></div>`}
     <h3 style="margin-top:0">Look</h3>
     <label class="set">App style <select id="s-ui">${Object.entries(UI_STYLES).map(([v, [t]]) => [v, t]).map(([v, t]) => `<option value="${v}" ${s.ui === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label class="set">Pieces <select id="s-pieces"><option value="pics" ${s.pieces !== 'letters' ? 'selected' : ''}>Pictures</option><option value="letters" ${s.pieces === 'letters' ? 'selected' : ''}>Letters only (K Q R B N P)</option></select></label>
     <label class="set"><input type="checkbox" id="s-emoji" ${s.emoji !== false ? 'checked' : ''}> Emoji icons in menus and buttons</label>
     <h3>During games</h3>
     <label class="set"><input type="checkbox" id="s-badges" ${s.badges ? 'checked' : ''}> Move badges on the board <span class="small muted">(!! genius · ! smart · ★ best · ✓ good · book · ?! · ? · ??)</span></label>
@@ -1513,6 +1516,7 @@ function renderSettings(root) {
     const ui = q('#s-ui').value;
     if (ui !== s.ui) { s.emoji = ui === 'dark'; q('#s-emoji').checked = s.emoji; } // light & minimal look cleaner without emoji (switch them back on if you like)
     s.ui = ui; s.emoji = q('#s-emoji').checked; s.badges = q('#s-badges').checked; s.evalBar = q('#s-evalbar').checked;
+    s.pieces = q('#s-pieces').value;
     const fc = q('#s-focus').value !== s.focus; s.focus = q('#s-focus').value; s.focusShape = q('#s-fshape').value;
     applyUi();
     const r = +q('#s-rating').value;
@@ -1578,20 +1582,17 @@ function stripTree(root) {
 let emojiObs = null;
 // app styles: [name, tone, shape, background]
 const UI_STYLES = {
-  dark: ['Original (rounded)', 'dark', '', '#161b19'],
   graphite: ['Graphite (flat dark)', 'dark', 'flat', '#1b1d1f'],
-  slate: ['Slate (blue-grey)', 'dark', 'flat', '#1d2126'],
-  'minimal-dark': ['Minimal dark', 'dark', 'paper', '#131313'],
-  light: ['Light', 'light', 'flat', '#f3f4f1'],
-  minimal: ['Minimal (paper)', 'light', 'paper', '#f6f5f1'],
-  club: ['Club (warm, book-like)', 'light', 'flat', '#ece5d6'],
-  riviera: ['Riviera (bright, navy & terracotta)', 'light', 'flat', '#fffdf8'],
-  neon: ['Neon (extravagant)', 'dark', 'neon', '#0e0420'],
+  dark: ['Original (rounded)', 'dark', '', '#161b19'],
   castle: ['Castle (medieval, 3D pieces)', 'light', 'castle', '#2f1c10'],
+  neon: ['Neon (extravagant, board effects)', 'dark', 'neon', '#0e0420'],
 };
+// once: the styles were narrowed down to four, with Graphite as the default
+{ const s0 = S.get().settings; if (!s0.ui2) { if (!['castle', 'neon'].includes(s0.ui)) { s0.ui = 'graphite'; s0.emoji = false; } s0.ui2 = 1; S.save(); } }
 function applyUi() {
   const s = S.get().settings;
-  const ui = UI_STYLES[s.ui] ? s.ui : 'dark', [, tone, shape, bg] = UI_STYLES[ui];
+  const ui = UI_STYLES[s.ui] ? s.ui : 'graphite', [, tone, shape, bg] = UI_STYLES[ui];
+  if (s.pieces === 'letters') document.documentElement.dataset.pieces = 'letters'; else delete document.documentElement.dataset.pieces;
   const de = document.documentElement;
   de.dataset.ui = ui; de.dataset.tone = tone;
   if (shape) de.dataset.shape = shape; else delete de.dataset.shape;

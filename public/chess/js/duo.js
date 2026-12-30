@@ -196,7 +196,7 @@ export class DuoGame {
             <div class="board-wrap duo-bw"><div class="board"></div><div class="pop hidden"></div></div></div>
           <div class="pstrip" data-pos="bot"></div>
         </div>
-        <div class="panel duo-panel"></div>
+        <div class="duo-side"><div class="goal-bar duo-tools"></div><div class="panel duo-panel"></div></div>
       </div>`;
     this.root = $('.duo', el);
     this.board = new Board($('.board', el), { onMove: (f, t, p) => this.onMove(f, t, p) });

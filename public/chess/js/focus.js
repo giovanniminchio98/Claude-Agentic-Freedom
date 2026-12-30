@@ -16,6 +16,10 @@ tools.id = 'board-tools';
 tools.innerHTML = `<span class="bt-nav"><button type="button" class="bt" data-k="ArrowLeft" title="Previous move (←)" aria-label="Previous move">◀</button><span class="bt-pos"></span><button type="button" class="bt" data-k="ArrowRight" title="Next move (→)" aria-label="Next move">▶</button><button type="button" class="bt bt-live" data-k="End" title="Back to the game" aria-label="Back to the game">⏭</button></span><button type="button" class="bt bt-focus" title="Focus: just the board, as big as the screen allows" aria-label="Focus mode">⛶</button>`;
 const btn = tools.querySelector('.bt-focus');
 const press = (key) => { if (typeof document.onkeydown === 'function') document.onkeydown({ key, preventDefault() {}, target: document.body }); schedule(); };
+// the page's own buttons (hint, takeback, next puzzle, try again, resign...), copied under the board in focus mode
+const acts = document.createElement('div');
+acts.id = 'focus-acts';
+let actSig = '', actSrc = [];
 const probe = document.createElement('div'); // reads the safe-area insets (notch, home bar)
 probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;top:0;left:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
 
@@ -24,11 +28,12 @@ const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; 
 const setText = (el, t) => { if (el.textContent !== t) el.textContent = t; };
 
 export function initFocus() {
-  document.body.append(bar, tools, probe);
+  document.body.append(bar, tools, acts, probe);
   btn.onclick = () => { on = true; update(); };
   tools.querySelectorAll('[data-k]').forEach((b) => { b.onclick = () => press(b.dataset.k); });
   bar.querySelector('.fb-x').onclick = () => { on = false; update(); };
-  new MutationObserver((list) => { if (list.some((m) => !bar.contains(m.target) && !tools.contains(m.target))) schedule(); })
+  acts.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); const src = b && actSrc[+b.dataset.i]; if (src && src.isConnected && !src.disabled) src.click(); schedule(); });
+  new MutationObserver((list) => { if (list.some((m) => !bar.contains(m.target) && !tools.contains(m.target) && !acts.contains(m.target))) schedule(); })
     .observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', schedule);
   if (window.visualViewport) visualViewport.addEventListener('resize', schedule);
@@ -67,7 +72,7 @@ function update() {
   let title = gt ? gt.textContent.trim() : '';
   if (!title && duo) { const t = duo.querySelector('.pstrip.turn .ps-name'); title = t ? `${t.textContent.trim()} to move` : 'Two players'; }
   setText(bar.querySelector('.fb-title'), title);
-  const dotSrc = document.querySelector('#app .goal-bar .turn-dot');
+  const dotSrc = document.querySelector('#app .goal-bar:not(.duo-tools) .turn-dot');
   const dot = bar.querySelector('.fb-dot');
   const dc = 'turn-dot fb-dot' + (dotSrc ? [...dotSrc.classList].filter((c) => c === 'w' || c === 'b').map((c) => ' ' + c).join('') : '');
   if (dot.className !== dc) dot.className = dc;
@@ -85,13 +90,34 @@ function update() {
   const ce = bar.querySelector('.fb-clocks');
   if (ce.innerHTML !== ch) ce.innerHTML = ch;
 
-  // board size: the biggest square (or the whole area) between the bar and the bottom edge
+  // the buttons: the side buttons of the page; for two players the buttons of the player to move and the shared ones
+  const sb0 = document.querySelector('#app .side-btns');
+  let src = sb0 ? [...sb0.querySelectorAll('button, a.btn')]
+    : duo ? [...duo.querySelectorAll('.pstrip.turn [data-a], [data-a="gtake"], [data-a="gkeep"], [data-a="undo"], [data-a="draw"], [data-a="pause"], [data-a="resume"]')] : [];
+  src = src.filter((b) => b.dataset.a !== 'why' && !b.classList.contains('only-stacked') && getComputedStyle(b).display !== 'none');
+  const sig = src.map((b) => b.outerHTML).join('');
+  if (sig !== actSig) {
+    actSig = sig; actSrc = src;
+    acts.innerHTML = src.map((b, i) => `<button type="button" class="${b.className.replace(/\b(block|ps-b|small-btn)\b/g, '')}" data-i="${i}" ${b.disabled ? 'disabled' : ''}>${b.innerHTML}</button>`).join('');
+  } else actSrc = src;
+  const hasActs = !!(sb0 || duo);
+
+  // board size: the biggest square (or the whole area) between the bar and the bottom edge, leaving room for the buttons
+  // (below the board when the screen is tall, in a column beside it when it is wide)
   const vw = document.documentElement.clientWidth, vh = window.visualViewport ? visualViewport.height : innerHeight;
   const cs = getComputedStyle(probe), sb = parseFloat(cs.paddingBottom) || 0, sl = parseFloat(cs.paddingLeft) || 0, sr = parseFloat(cs.paddingRight) || 0;
   const pad = 6, top = bar.offsetHeight + pad;
-  const W = vw - 2 * pad - sl - sr, H = vh - top - pad - sb;
+  const side = hasActs && vw > vh * 1.15;
+  acts.classList.toggle('col', side); acts.hidden = !hasActs;
+  const colW = side ? Math.min(190, Math.max(130, Math.round(vw * 0.2))) : 0;
+  let W = vw - 2 * pad - sl - sr - (side ? colW + pad : 0), H = vh - top - pad - sb;
+  let ah = 0;
+  if (hasActs && !side) { acts.style.width = Math.min(W, H) + 'px'; ah = Math.max(44, acts.offsetHeight) + pad; H -= ah; }
   let fw, fh, fx, fy;
-  if (shape === 'fill') { fw = W; fh = H; fx = pad + sl; fy = top; } else { fw = fh = Math.floor(Math.min(W, H)); fx = Math.round((vw - fw) / 2); fy = Math.round(top + (H - fh) / 2); }
+  if (shape === 'fill') { fw = W; fh = H; fx = pad + sl; fy = top; }
+  else { fw = fh = Math.floor(Math.min(W, H)); fx = Math.round(pad + sl + (W - fw) / 2); fy = Math.round(top + (H - fh) / 2); }
+  if (side) Object.assign(acts.style, { width: colW + 'px', left: (fx + fw + pad) + 'px', top: fy + 'px', height: fh + 'px' });
+  else if (hasActs) Object.assign(acts.style, { width: fw + 'px', left: fx + 'px', top: (fy + fh + pad) + 'px', height: '' });
   const v = { '--fw': fw + 'px', '--fh': fh + 'px', '--fx': fx + 'px', '--fy': fy + 'px' };
   for (const [k, x] of Object.entries(v)) if (last[k] !== x) { de.style.setProperty(k, x); last[k] = x; }
 }
