@@ -643,3 +643,7 @@ b.due { color: var(--half); }
 :root[data-pieces="letters"][data-ui="neon"] .cb .pc::before { font-family: Orbitron, sans-serif; }
 :root[data-pieces="letters"][data-ui="neon"] .cb .pc:is(.wK, .wQ, .wR, .wB, .wN, .wP)::before { background: #10062a; color: #c9fbff; border-color: #2ff3ff; }
 :root[data-pieces="letters"][data-ui="neon"] .cb .pc:is(.bK, .bQ, .bR, .bB, .bN, .bP)::before { background: #10062a; color: #ffc4ea; border-color: #ff3fb4; }
+
+/* ---------- the opening match: the rest of the app is locked until it is played */
+:root[data-gate] .nav a, :root[data-gate] .top .brand, :root[data-gate] #resume { pointer-events: none; opacity: .3; }
+:root[data-gate] .coach-game .panel a[href="#/spar"] { pointer-events: none; opacity: .4; }

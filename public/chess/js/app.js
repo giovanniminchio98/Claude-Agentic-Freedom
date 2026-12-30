@@ -6,7 +6,7 @@ import * as S from './store.js';
 import { makeSounds, unlock as unlockAudio, audioStatus } from './sound.js';
 import { startEngine, analyse, stopEngine, scoreFor, verdict, engineAvailable } from './engine.js';
 import { viewCoachSetup, CoachGame, winPct, shortDate } from './coach.js';
-import { viewSparSetup, SparGame, playTabs, WEAK } from './sparring.js';
+import { viewSparSetup, SparGame, playTabs, WEAK, gateActive, startGate } from './sparring.js';
 import { viewDuoSetup, DuoGame } from './duo.js';
 import { viewOpenings, viewOpening, OpeningTrainer, statsHTML as opStatsHTML, loadIndex as loadOpIndex, loadPuz, puzStat, dueOf } from './openings.js';
 import { TrapTrainer, TRAPS, trapsFor, trapStat } from './traps.js';
@@ -758,6 +758,10 @@ function updateResume(r) {
 }
 
 async function route() {
+  // the opening match: until it is played to the end, every page leads back to it
+  const gate = gateActive();
+  if (gate !== document.documentElement.hasAttribute('data-gate')) document.documentElement.toggleAttribute('data-gate', gate);
+  if (gate && location.hash !== '#/spar/play') history.replaceState(null, '', '#/spar/play');
   cleanup();
   closeModal();
   const fresh = app.cloneNode(false); delete fresh.dataset.peek;
@@ -1630,4 +1634,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   });
 }
 initFocus();
+// every time the app is opened (or comes back after half an hour away), one sparring game first
+function openGate() { startGate(); if (location.hash === '#/spar/play') route(); else location.hash = '#/spar/play'; }
+startGate(); if (gateActive()) history.replaceState(null, '', '#/spar/play');
+let awayAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) awayAt = Date.now();
+  else if (awayAt && Date.now() - awayAt > 30 * 60 * 1000 && !gateActive()) openGate();
+});
 route();
