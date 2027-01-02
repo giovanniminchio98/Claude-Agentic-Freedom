@@ -1,7 +1,7 @@
 {
   "name": "Chess Sparring",
   "short_name": "Sparring",
-  "description": "Sparring games against an adaptive bot. No resigning.",
+  "description": "Sparring games against an adaptive bot, with your results.",
   "start_url": "./match.html",
   "scope": "./",
   "display": "standalone",

@@ -1,0 +1,44 @@
+/* The sparring page (match.html) only: the main app never loads this file. */
+
+/* bottom bar: four tabs, on every screen size, hidden while a board is on screen */
+:root[data-mode="match"]:not([data-onboard]):not([data-focus]) .tabbar.mtab { display: grid; }
+:root[data-mode="match"] .tabbar.mtab { position: fixed; z-index: 60; left: 50%; right: auto; transform: translateX(-50%); width: min(520px, calc(100% - 20px)); bottom: max(10px, env(safe-area-inset-bottom));
+  grid-template-columns: repeat(4, 1fr); align-items: center; padding: 6px; border-radius: 30px; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--card) 88%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 10px 30px #0008; }
+:root[data-mode="match"] .mtab a { display: flex; flex-direction: column; align-items: center; gap: 1px; color: var(--muted); font-size: .7rem; font-weight: 600; padding: 6px 2px; border-radius: 22px; text-decoration: none; }
+:root[data-mode="match"] .mtab a svg { width: 24px; height: 24px; }
+:root[data-mode="match"] .mtab a.on { color: var(--text); background: var(--card2); }
+:root[data-mode="match"] .mtab a.tb-play { padding: 0; background: none; }
+:root[data-mode="match"] .mtab .tb-pill { display: grid; place-items: center; height: 54px; width: 100%; max-width: 100px; margin-top: -14px; border-radius: 20px; font: italic 900 1.05rem/1 system-ui, sans-serif;
+  color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent2, var(--accent))); box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 45%, transparent); }
+:root[data-mode="match"]:not([data-onboard]):not([data-focus]) main { padding-bottom: calc(130px + env(safe-area-inset-bottom)); }
+
+/* the logo goes to the page's Home; the Results button after a game stays visible */
+:root[data-mode="match"] .top .brand { pointer-events: auto; }
+:root[data-mode="match"] .coach-game a.m-keep { display: inline-flex; }
+
+/* Home */
+.mbot { display: flex; align-items: center; gap: 14px; }
+.mbot-av { flex: 0 0 auto; display: grid; place-items: center; width: 64px; height: 64px; border-radius: 20px; font-weight: 900; font-size: 1.15rem; color: #fff;
+  background: linear-gradient(135deg, #ff8a3d, #ff3d6e); box-shadow: 0 6px 18px #ff5a3a44; transform: rotate(-4deg); }
+.mbot-m { display: flex; flex-direction: column; gap: 2px; } .mbot-m b { font-size: 1.35rem; }
+.mtc { display: flex; flex-wrap: wrap; gap: 6px; } .mtc button { flex: 1 0 auto; min-width: 54px; }
+.quick .big-cta { width: 100%; }
+.mtrend { width: 100%; height: 80px; display: block; margin: 6px 0 4px; }
+.mt-line { fill: none; stroke: #ff8a3d; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.mt-area { fill: #ff8a3d22; }
+.center { text-align: center; }
+
+/* Results */
+.mres { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-top: 1px solid var(--line); }
+.mday + .mres, .card > .row + .mres { border-top: 0; }
+.mr-k { flex: 0 0 auto; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; font-weight: 900; background: var(--card2); color: var(--muted); }
+.r-win .mr-k { background: #1f6b3e; color: #c9ffd9; } .r-loss .mr-k { background: #7a2230; color: #ffd0d6; } .r-draw .mr-k { background: #4a4f5c; color: #e4e7ee; }
+.mr-m1 { flex: 1; min-width: 0; display: flex; flex-direction: column; } .mr-m1 .small { color: var(--muted); }
+.mr-x b { color: var(--text); } .mr-x > span { white-space: nowrap; } .mr-b { color: var(--bad); font-weight: 700; } .mr-mi { color: #ff9a3d; font-weight: 700; }
+.mr-r { display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; }
+.mr-r .up { color: #5fe08f; } .mr-r .down { color: var(--bad); }
+.mday { margin: 12px 2px 2px; font-size: .78rem; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); }
+.mlist .mday:first-child { margin-top: 0; }
+.mdots { display: flex; gap: 4px; align-items: center; height: 1.75rem; }
+.mdots i { width: 12px; height: 12px; border-radius: 50%; background: #4a4f5c; } .mdots .d-win { background: #5fe08f; } .mdots .d-loss { background: var(--bad); }

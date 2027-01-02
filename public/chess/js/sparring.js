@@ -186,6 +186,7 @@ function newGame() {
 // the Play page: start a sparring game at once with this time control ('' = no clock)
 export function quickSpar(tc) { const st = S.get(); st.settings.spar = { ...(st.settings.spar || {}), tc: TCS[tc] ? tc : '' }; S.save(); newGame(); }
 export const sparLevel = () => levelOf('classic');
+export const tcLevel = (tc) => levelOf(speedOf(tc || '')); // the sparring page: the bot level for a time control
 
 // ---------------------------------------------------------------- match.html
 // Opening it goes straight into a game (the unfinished one, or a new one at your adaptive level).
@@ -607,10 +608,10 @@ export class SparGame extends CoachGame {
   }
 
   buttonsHTML() {
-    if (this.state === 'over') return '<button class="btn primary" data-a="again">Next game</button>' + (MATCH ? '' : '<a class="btn" href="#/spar">🥊 Sparring</a>');
+    if (this.state === 'over') return '<button class="btn primary" data-a="again">Next game</button>' + (MATCH ? '<a class="btn m-keep" href="#/results">📊 Results</a>' : '<a class="btn" href="#/spar">🥊 Sparring</a>');
     let b = '';
     if (this.state === 'user' && this.quiz && this.quiz.answered == null) b += this.quiz.opts.map((o) => `<button class="btn quiz-opt" data-a="quiz" data-v="${o.v}">${esc(o.label)}</button>`).join('');
-    return MATCH ? b : b + '<button class="btn ghost" data-a="resign">🏳 Resign</button>';
+    return b + '<button class="btn ghost" data-a="resign">🏳 Resign</button>';
   }
 
   renderPanel() {
@@ -631,7 +632,7 @@ export class SparGame extends CoachGame {
       if (this.threatsShown()) h += `<div class="msg bad">${fb}⚠ ${this.threats.map((t) => threatText(t)).join('; and ')}. <span class="small">(red arrows)</span></div>`;
       else if (q) h += `<div class="msg ${q.ok ? 'good' : 'bad'}">${fb}Nothing is attacked for free right now — play your plan.</div>`;
     }
-    if (MATCH && g.moves.length < 2) h += '<div class="msg info">🔒 <b>No resigning here.</b> Every game is played to the end. Your bot level is the same as in the app\'s Sparring.</div>';
+    if (MATCH && g.moves.length < 2) h += '<div class="msg info">🥊 Your bot level is the same as in the app\'s Sparring: win and it gets stronger. Resign with the button next to the board.</div>';
     if (this.note) h += `<div class="msg ${this.note.cls}">${this.note.html}</div>`;
     else if (this.state === 'user' && !g.moves.length) h += `<div class="msg info">Your move. No takebacks, no hints — play like a real game. ${this.warn() ? 'I warn you about threats and chances as you go.' : 'Look for the threats yourself: now and then I ask what the bot threatens.'}</div>`;
     if (this.state === 'pc') h += '<div class="small muted">The bot is thinking…</div>';

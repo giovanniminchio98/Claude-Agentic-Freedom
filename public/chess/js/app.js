@@ -764,7 +764,7 @@ function updateResume(r) {
 }
 
 async function route() {
-  if (MATCH && location.hash !== '#/spar/play') history.replaceState(null, '', '#/spar/play'); // match.html has only the game
+  if (MATCH && !['#/spar/play', '#/', '#/results', '#/settings'].includes(location.hash)) history.replaceState(null, '', '#/spar/play'); // match.html: the game, its home, results, settings
   cleanup();
   closeModal();
   const fresh = app.cloneNode(false); delete fresh.dataset.peek;
@@ -780,6 +780,7 @@ async function route() {
   document.querySelectorAll('.nav a').forEach((x) => x.classList.toggle('on', (x.getAttribute('href') || '').replace('#/', '') === navKey));
   window.scrollTo(0, 0);
   try {
+    if (MATCH && (!r || r === 'results')) return (await import('./matchpage.js')).viewMatch(app, r);
     if (!r) return hubHome(app, { ratingBadge, bandOf, themeName, THEMES });
     if (r === 'play') return viewPlay(app, { ratingBadge });
     if (r === 'you') return viewYou(app);
@@ -1669,7 +1670,7 @@ if (MATCH) {
   let awayAt = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) awayAt = Date.now();
-    else if (awayAt && Date.now() - awayAt > 30 * 60 * 1000 && !matchPending()) { startMatch(); route(); }
+    else if (awayAt && Date.now() - awayAt > 30 * 60 * 1000 && !matchPending()) { startMatch(); if (location.hash === '#/spar/play') route(); else location.hash = '#/spar/play'; }
   });
 }
 route();
