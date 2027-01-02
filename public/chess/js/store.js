@@ -20,11 +20,15 @@ const DEFAULT = () => ({
   // openings trainer: what you know (per colour, per position), sessions, progress per opening
   op: null,
   myPuzzles: {}, // id -> {fen, moves, themes, rating, t, wBest, played, cls, src}
+  // the bot ladder: beaten bots (elo -> time), record per bot, games
+  ladder: null,
 });
 const SPAR = () => ({ level: null, games: [], quiz: { n: 0, ok: 0 }, opp: { n: 0, found: 0 }, weak: {}, weakThemes: {} });
 const OP = () => ({ k: { w: {}, b: {} }, sessions: [], prog: {}, set: { depth: 'm' } });
 export function op() { if (!state.op) state.op = OP(); return state.op; }
 export function spar() { if (!state.spar) state.spar = SPAR(); return state.spar; }
+const LADDER = () => ({ beaten: {}, rec: {}, games: [] });
+export function ladder() { if (!state.ladder) state.ladder = LADDER(); return state.ladder; }
 
 let state;
 export function load() {
@@ -36,7 +40,12 @@ export function load() {
   if (!state.myPuzzles) state.myPuzzles = {};
   return state;
 }
-export function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage full */ } }
+let savedEv = 0;
+export function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage full */ }
+  // progress changed: the XP counter (js/xp.js) looks again, once things settle
+  clearTimeout(savedEv); savedEv = setTimeout(() => window.dispatchEvent(new Event('cp-saved')), 700);
+}
 export const get = () => state;
 export function reset() { state = DEFAULT(); save(); }
 export function exportJSON() { return JSON.stringify(state); }

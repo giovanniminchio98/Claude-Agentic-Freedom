@@ -13,6 +13,11 @@ Offline-capable puzzle trainer (plain HTML/JS, no build step). Served at `/chess
 - **Engine (Stockfish 19 lite, runs in the browser, also offline)**: after a wrong move it shows the
   opponent's best reply and why your move fails; after a puzzle, an analysis board shows the evaluation
   and the 3 best lines, and you can play on against the computer (adjustable strength).
+- **Bots ladder**: 30 bots from 400 to 2500 (100, then 50, then 100 Elo apart) in seven worlds that get
+  fiercer as you climb. Beat a bot to unlock the next; you can resign, and attempts are counted.
+- **Levels and XP**: everything earns XP (most for new things: a new puzzle level, a new bot, a new
+  opening, a rating milestone), with titles from Pawn to Legend, ~40 achievements, goal rings and an
+  activity map on the *You* page. The look is original, in the style of modern chess apps.
 - **Offline**: a service worker saves the app and every puzzle on first visit; installable as an app.
 
 Rebuild the puzzle set: `python3 scripts/build-chess-puzzles.py lichess_db_puzzle.csv.zst`

@@ -15,6 +15,9 @@ import { viewOpenings, viewOpening, OpeningTrainer, statsHTML as opStatsHTML, lo
 import { TrapTrainer, TRAPS, trapsFor, trapStat } from './traps.js';
 import { initFocus, refreshFocus } from './focus.js';
 import { boardFx, moveEvent } from './fx.js';
+import { viewBots, LadderGame } from './ladder.js';
+import { viewHome as hubHome, viewPlay, viewYou } from './hub.js';
+import { checkXP, toast } from './xp.js';
 Board.fx = (b, prev, now, mv, check) => boardFx(b, moveEvent(prev, now, mv, check));
 
 const BANDS = Array.from({ length: 17 }, (_, i) => 800 + i * 100);
@@ -771,11 +774,22 @@ async function route() {
   const [r, a, b, c, d] = parts;
   if (['set', 'smart', 'review'].includes(r)) localStorage.setItem(LAST_KEY, location.hash);
   updateResume(r);
-  const navKey = r === 'spar' || r === 'duo' ? 'coach' : ['openings', 'trap', 'workout'].includes(r) ? 'openings' : r === 'mine' || r === 'review' ? '' : r || '';
+  const tab = !r ? 'home' : ['play', 'coach', 'spar', 'duo', 'bots'].includes(r) ? 'play' : ['openings', 'trap', 'workout'].includes(r) ? 'openings' : ['you', 'stats', 'settings', 'learn', 'test'].includes(r) ? 'you' : 'puzzles';
+  document.querySelectorAll('.tabbar a').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
+  const navKey = ['coach', 'spar', 'duo', 'bots'].includes(r) ? 'play' : ['openings', 'trap', 'workout'].includes(r) ? 'openings' : r === 'mine' || r === 'review' ? '' : r || '';
   document.querySelectorAll('.nav a').forEach((x) => x.classList.toggle('on', (x.getAttribute('href') || '').replace('#/', '') === navKey));
   window.scrollTo(0, 0);
   try {
-    if (!r) return await viewHome();
+    if (!r) return hubHome(app, { ratingBadge, bandOf, themeName, THEMES });
+    if (r === 'play') return viewPlay(app, { ratingBadge });
+    if (r === 'you') return viewYou(app);
+    if (r === 'bots') {
+      if (a !== 'play') { const off = viewBots(app, { openModal, closeModal, toast }); current = { destroy: off }; return; }
+      const game = new LadderGame(app, { SND, applyBoardSettings });
+      current = game;
+      document.onkeydown = (e) => game.key(e);
+      return;
+    }
     if (r === 'levels') return await viewLevels();
     if (r === 'level') return await viewLevel(+a);
     if (r === 'set') return await viewSet(+a, b, c ? +c : null);
@@ -824,7 +838,7 @@ async function route() {
     }
     if (r === 'workout') return await viewWorkout();
     if (r === 'settings') return renderSettings(app);
-    viewHome();
+    hubHome(app, { ratingBadge, bandOf, themeName, THEMES });
   } catch (err) {
     console.error(err);
     app.innerHTML = `<div class="card"><h2>Something went wrong</h2><p>${esc(err.message)}</p><p class="muted">If you are offline, open the app once online so the puzzles can be saved.</p><a class="btn" href="#/">Home</a></div>`;
@@ -1519,7 +1533,7 @@ function renderSettings(root) {
     s.sound = q('#s-sound').checked; s.anim = q('#s-anim').checked; s.coords = q('#s-coords').checked; s.autoNext = q('#s-next').checked;
     s.boardTheme = q('#s-theme').value; s.dailyGoal = Math.max(5, +q('#s-goal').value || 20); s.boardSide = q('#s-side').value;
     const ui = q('#s-ui').value;
-    if (ui !== s.ui) { s.emoji = ui === 'dark'; q('#s-emoji').checked = s.emoji; } // light & minimal look cleaner without emoji (switch them back on if you like)
+    if (ui !== s.ui) { s.emoji = ui === 'dark' || ui === 'arena'; q('#s-emoji').checked = s.emoji; } // light & minimal look cleaner without emoji (switch them back on if you like)
     s.ui = ui; s.emoji = q('#s-emoji').checked; s.badges = q('#s-badges').checked; s.sparWarn = q('#s-sparwarn').checked; s.evalBar = q('#s-evalbar').checked;
     s.pieces = q('#s-pieces').value;
     const fc = q('#s-focus').value !== s.focus; s.focus = q('#s-focus').value; s.focusShape = q('#s-fshape').value;
@@ -1587,6 +1601,7 @@ function stripTree(root) {
 let emojiObs = null;
 // app styles: [name, tone, shape, background]
 const UI_STYLES = {
+  arena: ['Arena (bold, default)', 'dark', 'arena', '#0e0f13'],
   graphite: ['Graphite (flat dark)', 'dark', 'flat', '#1b1d1f'],
   dark: ['Original (rounded)', 'dark', '', '#161b19'],
   castle: ['Castle (medieval, 3D pieces)', 'light', 'castle', '#2f1c10'],
@@ -1594,9 +1609,11 @@ const UI_STYLES = {
 };
 // once: the styles were narrowed down to four, with Graphite as the default
 { const s0 = S.get().settings; if (!s0.ui2) { if (!['castle', 'neon'].includes(s0.ui)) { s0.ui = 'graphite'; s0.emoji = false; } s0.ui2 = 1; S.save(); } }
+// once: the new look (Arena) becomes the default; the other styles stay in Settings
+{ const s0 = S.get().settings; if (!s0.ui3) { s0.ui = 'arena'; s0.emoji = true; s0.ui3 = 1; S.save(); } }
 function applyUi() {
   const s = S.get().settings;
-  const ui = UI_STYLES[s.ui] ? s.ui : 'graphite', [, tone, shape, bg] = UI_STYLES[ui];
+  const ui = UI_STYLES[s.ui] ? s.ui : 'arena', [, tone, shape, bg] = UI_STYLES[ui];
   if (s.pieces === 'letters') document.documentElement.dataset.pieces = 'letters'; else delete document.documentElement.dataset.pieces;
   const de = document.documentElement;
   de.dataset.ui = ui; de.dataset.tone = tone;
@@ -1635,6 +1652,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   });
 }
 initFocus();
+// XP: a toast for new XP, a celebration for a new level or achievement
+addEventListener('cp-saved', () => checkXP(SND));
+addEventListener('hashchange', () => setTimeout(() => checkXP(SND), 500));
+setTimeout(() => checkXP(SND), 1500);
 // match.html: straight into a game every time it is opened (or comes back after half an hour away with the last game over)
 if (MATCH) {
   startMatch();

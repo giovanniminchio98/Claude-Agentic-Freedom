@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Chess Sparring</title>
 <meta name="description" content="Offline chess puzzle trainer: 800–2400, by level and theme, with explanations.">
-<meta name="theme-color" content="#1d2a24">
+<meta name="theme-color" content="#0e0f13">
 <link rel="manifest" href="match.webmanifest">
 <link rel="icon" href="icons/match-192.png">
 <link rel="apple-touch-icon" href="icons/match-192.png">
@@ -17,19 +17,28 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="#/">🥊 <span>Sparring · no resigning</span></a>
+  <a class="brand" href="#/"><img class="brand-ic" src="icons/match.svg" alt=""> <span>Sparring · no resigning</span></a>
   <nav class="nav">
     <a href="#/" class="nav-home">Home</a>
     <a href="#/levels">Levels</a>
-    <a href="#/coach">Play</a>
+    <a href="#/play">Play</a>
+    <a href="#/bots">Bots</a>
     <a href="#/openings">Openings</a>
     <a href="#/test">Test</a>
     <a href="#/learn">Learn</a>
     <a href="#/stats">Stats</a>
+    <a href="#/you">You</a>
     <a href="#/settings" aria-label="Settings">⚙</a>
   </nav>
 </header>
 <main id="app"><div class="card">Loading…</div></main>
+<nav class="tabbar" aria-label="Main">
+  <a href="#/" data-tab="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" fill="currentColor"/></svg><span>Home</span></a>
+  <a href="#/levels" data-tab="puzzles"><svg viewBox="0 0 24 24"><path d="M9 3h6v3a2 2 0 104 0V5h2v6h-2a2 2 0 100 4h2v6h-6v-2a2 2 0 10-4 0v2H3v-6h2a2 2 0 100-4H3V5h6z" fill="currentColor"/></svg><span>Puzzles</span></a>
+  <a href="#/play" data-tab="play" class="tb-play"><span class="tb-pill">PLAY</span></a>
+  <a href="#/openings" data-tab="openings"><svg viewBox="0 0 24 24"><path d="M3 5c3-1 6-1 9 1v14c-3-2-6-2-9-1zM21 5c-3-1-6-1-9 1v14c3-2 6-2 9-1z" fill="currentColor"/></svg><span>Openings</span></a>
+  <a href="#/you" data-tab="you"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="currentColor"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7z" fill="currentColor"/></svg><span>You</span></a>
+</nav>
 <noscript>This app needs JavaScript.</noscript>
 <script type="module" src="js/app.js"></script>
 </body>

@@ -5,8 +5,8 @@
   "start_url": "./match.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#161b19",
-  "theme_color": "#1d2a24",
+  "background_color": "#0e0f13",
+  "theme_color": "#0e0f13",
   "icons": [
     {
       "src": "icons/match-192.png",

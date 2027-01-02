@@ -48,6 +48,7 @@ export function refreshFocus(changed) { if (changed) on = settings().focus === '
 function update() {
   const wrap = document.querySelector('#app .board-wrap');
   const active = !!wrap && on;
+  if (!!wrap !== de.hasAttribute('data-onboard')) de.toggleAttribute('data-onboard', !!wrap); // a board on screen: no bottom bar
   // the tools: in the focus bar, else next to the title of the board, else floating (two players)
   const goal = document.querySelector('#app .goal-bar');
   const game = document.querySelector('#app .coach-game, #app .duo');

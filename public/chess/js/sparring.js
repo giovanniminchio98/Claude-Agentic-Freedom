@@ -183,6 +183,10 @@ function newGame() {
   saveGame({ id: Date.now(), mode: 'spar', tc, clock, color, elo, strict: 'normal', moves: [], marks: {}, opps: {}, tips: {}, qn: 0, qok: 0, puzzles: 0, takebacks: 0, hints: 0, result: null, t0: Date.now() }, KEY);
 }
 
+// the Play page: start a sparring game at once with this time control ('' = no clock)
+export function quickSpar(tc) { const st = S.get(); st.settings.spar = { ...(st.settings.spar || {}), tc: TCS[tc] ? tc : '' }; S.save(); newGame(); }
+export const sparLevel = () => levelOf('classic');
+
 // ---------------------------------------------------------------- match.html
 // Opening it goes straight into a game (the unfinished one, or a new one at your adaptive level).
 export function matchPending() { const g = loadGame(KEY); return !!(g && !g.result); }
@@ -269,7 +273,12 @@ export function playTabs(cur) {
 
 // ---------------------------------------------------------------- the game (#/spar/play)
 export class SparGame extends CoachGame {
-  constructor(el, ctx) { super(el, { ...ctx, key: KEY, home: '#/spar' }); }
+  constructor(el, ctx) { super(el, { key: KEY, home: '#/spar', ...ctx }); }
+  // texts that the bot ladder (js/ladder.js) words differently
+  againLabel() { const g = this.g; return `Next game (bot ${g.levelAfter != null ? g.levelAfter : Math.round(g.elo)})`; }
+  levelNote() { const g = this.g, d = g.levelAfter != null ? g.levelAfter - Math.round(g.elo) : 0; return ` · bot ${Math.round(g.elo)} → <b>${g.levelAfter != null ? g.levelAfter : '?'}</b> (${d >= 0 ? '+' : ''}${d})`; }
+  footNote() { const g = this.g; return `🥊 Sparring vs bot ${Math.round(g.elo)}${g.tc ? ` · ⏱ ${g.tc} ${speedOf(g.tc)}` : ''} · doesn't change your ratings · <a href="#/spar">level & profile</a>`; }
+  profileLink() { return '<a class="btn" href="#/spar">🥊 Level & profile</a>'; }
 
   init() {
     const g = this.g;
@@ -572,7 +581,7 @@ export class SparGame extends CoachGame {
       <div class="pop-sub">by ${esc(reason)} · ${sum.acc != null ? `accuracy <b>${sum.acc}%</b>` : 'analysing the game…'}<br>bot ${Math.round(g.elo)} → <b class="${d >= 0 ? 'up' : 'down'}">${g.levelAfter}</b> (${d >= 0 ? '+' : ''}${d})
         ${g.puzzles ? `<br>${g.puzzles} mistake${g.puzzles > 1 ? 's' : ''} saved as puzzles` : ''}</div>
       <button class="btn primary block" data-ck="open">🔍 Review my moves</button>
-      <button class="btn block" data-a="again">Next game (bot ${g.levelAfter})</button></div>`;
+      <button class="btn block" data-a="again">${this.againLabel()}</button></div>`;
     this.popEl.classList.remove('hidden');
   }
 
@@ -632,15 +641,14 @@ export class SparGame extends CoachGame {
       <li><b>Checks, captures, threats</b> — for you first, then for them.</li>
       <li><b>Is everything safe?</b> After your move, can any of your pieces be taken for free?</li>
       <li>Then improve your worst piece: develop, castle, take the centre, connect your rooks.</li></ol></details>
-      <div class="small muted">🥊 Sparring vs bot ${Math.round(g.elo)}${g.tc ? ` · ⏱ ${g.tc} ${speedOf(g.tc)}` : ''} · doesn't change your ratings · <a href="#/spar">level & profile</a></div>`;
+      <div class="small muted">${this.footNote()}</div>`;
     panel.innerHTML = h;
   }
 
   resultLine() {
     const g = this.g, sum = this.summary();
-    const d = g.levelAfter != null ? g.levelAfter - Math.round(g.elo) : 0;
     const res = g.result === 'win' ? 'You won' : g.result === 'loss' ? 'You lost' : 'Draw';
-    return `<div class="msg ${g.result === 'win' ? 'good' : g.result === 'loss' ? 'bad' : 'info'}"><b>${res}</b> by ${esc(g.reason || '')}${g.tc ? ` · ⏱ ${g.tc}` : ''} · accuracy <b>${sum.acc != null ? `${sum.acc}%` : '…'}</b> · bot ${Math.round(g.elo)} → <b>${g.levelAfter != null ? g.levelAfter : '?'}</b> (${d >= 0 ? '+' : ''}${d})</div>`;
+    return `<div class="msg ${g.result === 'win' ? 'good' : g.result === 'loss' ? 'bad' : 'info'}"><b>${res}</b> by ${esc(g.reason || '')}${g.tc ? ` · ⏱ ${g.tc}` : ''} · accuracy <b>${sum.acc != null ? `${sum.acc}%` : '…'}</b>${this.levelNote()}</div>`;
   }
 
   // ---- after the game: move check, one of your moves at a time: the arrow of your move (blue, or red when it
@@ -709,7 +717,7 @@ export class SparGame extends CoachGame {
       <div class="msg ${tone} chk-msg"><div class="chk-head">${badgeHTML(k)} <b>${esc(sanLabel(fen, u))}</b>${k ? ` · ${kindLabel(k)}` : ''}${m && m.weak ? ` · ${esc(WEAK[m.weak][0])}` : ''}</div>${c}</div>
       <div class="small muted">Blue arrow = your move${alt ? ', red when it was a mistake; green = the better move' : ''}.</div>
       <div class="chk-mvs">${chips}</div>
-      <div class="row gap wrap"><button class="btn primary" data-a="again">Next game (bot ${g.levelAfter != null ? g.levelAfter : Math.round(g.elo)})</button><button type="button" class="btn" data-ck="report">📊 Full report</button></div>
+      <div class="row gap wrap"><button class="btn primary" data-a="again">${this.againLabel()}</button><button type="button" class="btn" data-ck="report">📊 Full report</button></div>
       ${this.resultLine()}`;
   }
 
@@ -769,7 +777,7 @@ export class SparGame extends CoachGame {
     if (g.puzzles) h += `<div class="msg info">🧩 <b>${g.puzzles}</b> ${g.puzzles === 1 ? 'mistake was' : 'of your mistakes were'} saved as puzzles. They come back in your Review tomorrow — or <a href="#/mine">practise them now</a>.</div>`;
     const tips = Object.values(g.tips || {}).filter((t) => t && t.txt);
     if (tips.length) h += `<h3>📖 Opening lessons from this game</h3><ul class="tight">${tips.map((t) => `<li><b>Move ${t.n}:</b> ${esc(t.txt)}</li>`).join('')}</ul>`;
-    h += `<div class="row gap wrap"><button class="btn primary" data-a="again">Next game (bot ${g.levelAfter != null ? g.levelAfter : Math.round(g.elo)})</button><a class="btn" href="#/spar">🥊 Level & profile</a>
+    h += `<div class="row gap wrap"><button class="btn primary" data-a="again">${this.againLabel()}</button>${this.profileLink()}
       <button type="button" class="btn" data-ck="open">🔍 Move check</button><button class="btn" data-a="pgn">📋 Copy PGN</button>${this.viewPly != null ? '<button class="btn ghost" data-a="live">Final position</button>' : ''}</div>`;
     return h;
   }
