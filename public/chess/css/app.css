@@ -695,7 +695,12 @@ b.due { color: var(--half); }
   .tb-pill { display: grid; place-items: center; height: 54px; width: 100%; max-width: 92px; margin-top: -14px; border-radius: 20px; font: italic 900 1.05rem/1 system-ui, sans-serif; letter-spacing: .02em;
     color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent2, var(--accent))); box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 45%, transparent); }
   .tabbar a.tb-play.on .tb-pill { outline: 3px solid color-mix(in srgb, var(--text) 30%, transparent); }
-  :root:not([data-onboard]):not([data-mode="match"]) main { padding-bottom: 104px; }
+  /* room below the last item: the bar, Safari's own bar growing and shrinking, and the resume pill */
+  :root:not([data-onboard]):not([data-mode="match"]):not([data-focus]) main { padding-bottom: calc(130px + env(safe-area-inset-bottom)); }
+  :root:not([data-onboard]):not([data-mode="match"]):not([data-focus]):has(#resume) main { padding-bottom: calc(180px + env(safe-area-inset-bottom)); }
+  /* "Back to smart training": a slim pill just above the bar, not on top of it */
+  :root:not([data-onboard]):not([data-mode="match"]):not([data-focus]) #resume { left: 50%; right: auto; transform: translateX(-50%); bottom: calc(max(10px, env(safe-area-inset-bottom)) + 86px);
+    padding: 8px 16px; font-size: .88rem; white-space: nowrap; max-width: calc(100vw - 40px); overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 18px #0009; }
   :root:not([data-mode="match"]) .nav a:not([href="#/settings"]) { display: none; }
 }
 
