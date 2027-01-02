@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en" data-mode="match">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chess Sparring</title>
+<meta name="description" content="Offline chess puzzle trainer: 800–2400, by level and theme, with explanations.">
+<meta name="theme-color" content="#0e0f13">
+<link rel="manifest" href="match.webmanifest">
+<link rel="icon" href="icons/match.svg" type="image/svg+xml">
+<link rel="icon" href="icons/match-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/match-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sparring">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/match.css">
+<link rel="modulepreload" href="vendor/chess.js">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><img class="brand-ic" src="icons/match.svg" alt=""> <span>Sparring</span></a>
+  <nav class="nav">
+    <a href="#/" class="nav-home">Home</a>
+    <a href="#/levels">Levels</a>
+    <a href="#/play">Play</a>
+    <a href="#/bots">Bots</a>
+    <a href="#/openings">Openings</a>
+    <a href="#/test">Test</a>
+    <a href="#/learn">Learn</a>
+    <a href="#/stats">Stats</a>
+    <a href="#/you">You</a>
+    <a href="#/settings" aria-label="Settings">⚙</a>
+  </nav>
+</header>
+<main id="app"><div class="card">Loading…</div></main>
+<nav class="tabbar mtab" aria-label="Sparring">
+  <a href="#/" data-tab="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" fill="currentColor"/></svg><span>Home</span></a>
+  <a href="#/spar/play" data-tab="play" class="tb-play"><span class="tb-pill">PLAY</span></a>
+  <a href="#/results" data-tab="puzzles"><svg viewBox="0 0 24 24"><path d="M4 20V10h4v10zM10 20V4h4v16zM16 20v-7h4v7z" fill="currentColor"/></svg><span>Results</span></a>
+  <a href="#/settings" data-tab="you"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 110 7 3.5 3.5 0 010-7zM10.5 2h3l.5 2.6 2 .9 2.2-1.5 2.1 2.1-1.5 2.2.9 2 2.6.5v3l-2.6.5-.9 2 1.5 2.2-2.1 2.1-2.2-1.5-2 .9-.5 2.6h-3l-.5-2.6-2-.9-2.2 1.5-2.1-2.1 1.5-2.2-.9-2L2 13.5v-3l2.6-.5.9-2L4 5.8l2.1-2.1L8.3 5.2l2-.9z" fill="currentColor" fill-rule="evenodd"/></svg><span>Settings</span></a>
+</nav>
+<noscript>This app needs JavaScript.</noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

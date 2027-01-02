@@ -1,0 +1,5 @@
+Fonts bundled for offline use, all under the SIL Open Font License 1.1 (from the @fontsource packages):
+unifraktur.woff2: UnifrakturMaguntia, (c) 2010 j. 'mach' wust, (c) 2009 Peter Wiegel
+eb-garamond: Copyright 2017 The EB Garamond Project Authors (https://github.com/octaviopardo/EBGaramond12)
+monoton: Copyright (c) 2011 by vernon adams (vern@newtypography.co.uk),
+orbitron: Copyright 2018 The Orbitron Project Authors (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron"

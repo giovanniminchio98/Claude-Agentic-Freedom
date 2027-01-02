@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs>
+    <linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a1424"/><stop offset="1" stop-color="#16060c"/></linearGradient>
+    <linearGradient id="fl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a1a1a"/><stop offset="1" stop-color="#1a0a0a"/></linearGradient>
+    <radialGradient id="spot" cx=".28" cy=".25" r=".8"><stop offset="0" stop-color="#ff8a3d" stop-opacity=".75"/><stop offset=".55" stop-color="#ff3d6e" stop-opacity=".3"/><stop offset="1" stop-color="#ff3d6e" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb347"/><stop offset="1" stop-color="#ff3d6e"/></linearGradient>
+    <linearGradient id="pw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff7e6"/><stop offset="1" stop-color="#e9c48a"/></linearGradient>
+    <linearGradient id="sw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d8f4ff"/><stop offset="1" stop-color="#4fb8ff"/></linearGradient>
+    <radialGradient id="vg" cx=".5" cy=".45" r=".75"><stop offset=".62" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".45"/></radialGradient>
+    <filter id="gl" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="1.1" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <clipPath id="cl"><rect width="100" height="100" rx="22"/></clipPath></defs>
+  <g clip-path="url(#cl)">
+    <rect width="100" height="100" fill="url(#w)"/><rect y="78" width="100" height="22" fill="url(#fl)"/><rect width="100" height="100" fill="url(#spot)"/>
+    <!-- the knight, lunging in from the back right -->
+    <g transform="translate(40 2) rotate(-10 50 90) scale(.72)">
+      <g transform="translate(-1.4 -1)" fill="url(#rim)"><path d="M38 76 C39 69 43 64 47 59 C49 56 48.5 54 45.5 54.5 C41 56.5 36 59 30 59 L28 57 L23 58 C19 58 16 55 17 51 C18 47 21 44 24 40 C28 33 33 26 40 21 C44 18.5 47 18 50 18 L53 8 L58 15.5 L63 10 L64 19 C71 23 74.5 32 74.5 43 C74.5 55 70 65 66 76 Z"/><path d="M25 90 Q25 83 32 82 H68 Q75 83 75 90 Z"/><path d="M31 82 Q31 77 36 76 H67 Q71 77 71 82 Z"/></g>
+      <g fill="#0b0610"><path d="M38 76 C39 69 43 64 47 59 C49 56 48.5 54 45.5 54.5 C41 56.5 36 59 30 59 L28 57 L23 58 C19 58 16 55 17 51 C18 47 21 44 24 40 C28 33 33 26 40 21 C44 18.5 47 18 50 18 L53 8 L58 15.5 L63 10 L64 19 C71 23 74.5 32 74.5 43 C74.5 55 70 65 66 76 Z"/><path d="M25 90 Q25 83 32 82 H68 Q75 83 75 90 Z"/><path d="M31 82 Q31 77 36 76 H67 Q71 77 71 82 Z"/></g>
+      <path d="M33 29 L44 32.5" stroke="#ff3d3d" stroke-width="2.4" stroke-linecap="round" filter="url(#gl)"/>
+      <path d="M36 31.5 Q40 35 44 32.8 Q40 31 36 31.5 Z" fill="#ff5a3a" filter="url(#gl)"/>
+      <path d="M20 53.5 L27 55.5" stroke="#ff5a3a" stroke-width="1.4" stroke-linecap="round" opacity=".8"/>
+    </g>
+    <!-- speed lines: the attack -->
+    <g stroke="#ffb347" stroke-linecap="round" opacity=".55"><path d="M92 30 L80 33" stroke-width="1.4"/><path d="M95 40 L84 42" stroke-width="1.2"/><path d="M93 50 L83 51" stroke-width="1"/></g>
+    <!-- the scared pawn -->
+    <ellipse cx="30" cy="89" rx="14" ry="2.4" fill="#000" opacity=".5"/>
+    <g transform="translate(0 34) scale(.6)" fill="url(#pw)"><circle cx="50" cy="30" r="11"/><rect x="37" y="41" width="26" height="6" rx="3"/><path d="M40 46 C41 58 36 68 34 77 H66 C64 68 59 58 60 46 Z"/><path d="M27 90 Q27 83 33 82 H67 Q73 83 73 90 Z"/><path d="M32 82 Q32 77 37 77 H63 Q68 77 68 82 Z"/></g>
+    <g stroke="#fff3da" stroke-linecap="round" opacity=".7" fill="none"><path d="M12 62 q-2 3 0 6" stroke-width="1.1"/><path d="M9 60 q-3 5 0 10" stroke-width="1"/><path d="M48 62 q2 3 0 6" stroke-width="1.1"/></g>
+    <!-- face: wide eyes looking back at the knight, worried brows, mouth open -->
+    <circle cx="27.6" cy="51.2" r="2" fill="#fff" stroke="#5a3a12" stroke-width=".35"/><circle cx="32.6" cy="51.2" r="2" fill="#fff" stroke="#5a3a12" stroke-width=".35"/>
+    <circle cx="28.5" cy="51.2" r=".95" fill="#2a1408"/><circle cx="33.5" cy="51.2" r=".95" fill="#2a1408"/>
+    <path d="M25.4 48.4 L28.8 47.2 M31.4 47.2 L34.8 48.4" stroke="#5a3a12" stroke-width="1" stroke-linecap="round"/>
+    <ellipse cx="30.1" cy="55.6" rx="1.3" ry="1.7" fill="#4a1a0a"/>
+    <!-- sweat -->
+    <path transform="translate(22.5 45.5) rotate(-25) scale(1.05)" d="M0 -4 C1.6 -1.6 2.6 0 2.6 1.4 A2.6 2.6 0 0 1 -2.6 1.4 C-2.6 0 -1.6 -1.6 0 -4 Z" fill="url(#sw)"/><circle cx="21.87" cy="46.13" r="0.63" fill="#fff" opacity=".8"/><path transform="translate(38.5 45.5) rotate(20) scale(0.9)" d="M0 -4 C1.6 -1.6 2.6 0 2.6 1.4 A2.6 2.6 0 0 1 -2.6 1.4 C-2.6 0 -1.6 -1.6 0 -4 Z" fill="url(#sw)"/><circle cx="37.96" cy="46.04" r="0.54" fill="#fff" opacity=".8"/><path transform="translate(21 52) rotate(-40) scale(0.7)" d="M0 -4 C1.6 -1.6 2.6 0 2.6 1.4 A2.6 2.6 0 0 1 -2.6 1.4 C-2.6 0 -1.6 -1.6 0 -4 Z" fill="url(#sw)"/><circle cx="20.58" cy="52.42" r="0.42" fill="#fff" opacity=".8"/>
+  </g><rect width="100" height="100" fill="url(#vg)" clip-path="url(#cl)"/></svg>
